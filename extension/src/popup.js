@@ -519,6 +519,17 @@ function renderCapturedMedia(data) {
       sz.textContent = formatBytes(item.size);
       meta.appendChild(sz);
     }
+    if (item.headers?.Referer || item.headers?.Origin) {
+      const refBadge = document.createElement('span');
+      refBadge.className = 'badge badge-hdr';
+      refBadge.textContent = item.headers?.Cookie ? 'REF+CK' : 'REF';
+      refBadge.title = [
+        item.headers?.Referer ? `Referer: ${item.headers.Referer}` : '',
+        item.headers?.Origin ? `Origin: ${item.headers.Origin}` : '',
+        item.headers?.Cookie ? 'Cookie captured (enable Cookies/Auth to forward)' : '',
+      ].filter(Boolean).join('\n');
+      meta.appendChild(refBadge);
+    }
     const hostSpan = document.createElement('span');
     hostSpan.textContent = hostOf(item.url);
     meta.appendChild(hostSpan);
@@ -646,6 +657,8 @@ function renderCapturedMedia(data) {
 
 async function handleSendItem(item, btn, pairSubs) {
   const customName = $('optCustomName').checked ? $('customFilename').value.trim() : '';
+  const selectedEngine = $('optEngine')?.value || 'auto';
+  const resolvedEngine = !pairSubs ? 'http' : selectedEngine !== 'auto' ? selectedEngine : item.engine || 'auto';
   const subtitleTargets = pairSubs ? getSelectedSubTargets() : [];
   const origText = btn.textContent;
   btn.disabled = true;
@@ -657,7 +670,7 @@ async function handleSendItem(item, btn, pairSubs) {
       mount: $('destMount').value,
       targetDir: $('destDir').value.trim() || '/',
       url: item.url,
-      engine: item.engine || 'auto',
+      engine: resolvedEngine,
       filename: customName || (pairSubs ? item.suggestedName || '' : item.filename || ''),
       headers: item.headers || {},
       pageUrl: activeTab?.url || '',

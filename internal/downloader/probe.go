@@ -257,9 +257,7 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		"--no-warnings",
 		"--skip-download",
 	}
-	for k, v := range headers {
-		args = append(args, "--add-header", fmt.Sprintf("%s:%s", k, v))
-	}
+	args = appendYtdlpHeaderArgs(args, headers)
 	args = append(args, rawURL)
 
 	cmd := exec.CommandContext(pctx, ytdlpPath, args...)
@@ -424,6 +422,9 @@ func (m *Manager) probeStreamWithFFprobe(ctx context.Context, rawURL, kind strin
 			"-print_format", "json",
 			"-show_format",
 		}
+		if ua := strings.TrimSpace(headers["User-Agent"]); ua != "" {
+			args = append(args, "-user_agent", ua)
+		}
 		if hdrStr := formatFFmpegHeaders(headers); hdrStr != "" {
 			args = append(args, "-headers", hdrStr)
 		}
@@ -504,12 +505,52 @@ func sanitizeFilename(raw string) string {
 	return s
 }
 
+func appendYtdlpHeaderArgs(args []string, headers map[string]string) []string {
+	if len(headers) == 0 {
+		return args
+	}
+	// Deterministic order: use native --referer and --user-agent flags so yt-dlp
+	// propagates them cleanly across extractors, child playlists, and HLS/DASH fragments.
+	if ref := strings.TrimSpace(headers["Referer"]); ref != "" {
+		args = append(args, "--referer", ref)
+	}
+	if ua := strings.TrimSpace(headers["User-Agent"]); ua != "" {
+		args = append(args, "--user-agent", ua)
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		if strings.EqualFold(k, "Referer") || strings.EqualFold(k, "User-Agent") {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if v := strings.TrimSpace(headers[k]); v != "" {
+			args = append(args, "--add-header", fmt.Sprintf("%s: %s", k, v))
+		}
+	}
+	return args
+}
+
 func formatFFmpegHeaders(headers map[string]string) string {
 	if len(headers) == 0 {
 		return ""
 	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		if strings.EqualFold(k, "User-Agent") {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	var b strings.Builder
-	for k, v := range headers {
+	for _, k := range keys {
+		v := strings.TrimSpace(headers[k])
+		if v == "" {
+			continue
+		}
 		b.WriteString(k)
 		b.WriteString(": ")
 		b.WriteString(v)

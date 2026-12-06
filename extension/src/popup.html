@@ -80,14 +80,19 @@
         <div id="dirDropdown" class="dir-dropdown hidden"></div>
 
         <div class="dest-opts">
-          <label class="mini-check" title="Send browser Cookie header with download request (useful for sites requiring login)">
+          <label class="mini-check" title="Send browser Cookie & Authorization headers with download request (useful for protected streams)">
             <input id="optCookies" type="checkbox" />
-            <span>Send Cookies</span>
+            <span>Cookies/Auth</span>
           </label>
           <label class="mini-check" title="Override saved filename before sending">
             <input id="optCustomName" type="checkbox" />
-            <span>Custom Name</span>
+            <span>Rename</span>
           </label>
+          <select id="optEngine" class="mini-select" title="Download Engine">
+            <option value="auto">Engine: Auto</option>
+            <option value="ytdlp">Engine: yt-dlp</option>
+            <option value="ffmpeg">Engine: FFmpeg</option>
+          </select>
         </div>
         <div id="customNameRow" class="custom-name-row hidden">
           <input id="customFilename" type="text" class="input" placeholder="Optional filename (e.g. Episode 01.mp4)" />

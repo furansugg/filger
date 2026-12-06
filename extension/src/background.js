@@ -359,7 +359,7 @@ function suggestFilename(urlFilename, extStr, category, tabTitle) {
 function classifyResponse(rawUrl, responseHeaders, statusCode, filterSegments) {
   if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
   if (isFilgerOwnUrl(rawUrl)) return null;
-  if (statusCode && (statusCode < 200 || statusCode >= 400)) return null;
+  if (statusCode && (statusCode < 200 || statusCode >= 300)) return null;
 
   let u;
   try {
@@ -642,9 +642,21 @@ async function flashSuccessBadge(tabId) {
 // Network Sniffer Listeners (Chrome/Edge/Brave & Firefox compatible)
 // ---------------------------------------------------------------------------
 
+function ensureRefererFormat(raw) {
+  if (!raw || !/^https?:\/\//i.test(raw)) return '';
+  try {
+    const u = new URL(raw);
+    if (!u.pathname || u.pathname === '') u.pathname = '/';
+    return u.href;
+  } catch {
+    return raw;
+  }
+}
+
 function onBeforeSendHeaders(details) {
   if (details.tabId < 0 || !details.requestHeaders) return;
-  const captured = {};
+  const prev = reqHeadersCache.get(details.requestId) || {};
+  const captured = { ...prev };
   for (const h of details.requestHeaders) {
     if (!h?.name || !h.value) continue;
     const low = h.name.toLowerCase();
@@ -652,6 +664,9 @@ function onBeforeSendHeaders(details) {
     else if (low === 'origin') captured.Origin = h.value;
     else if (low === 'user-agent') captured['User-Agent'] = h.value;
     else if (low === 'cookie') captured.Cookie = h.value;
+    else if (low === 'authorization') captured.Authorization = h.value;
+    else if (low === 'accept') captured.Accept = h.value;
+    else if (low === 'accept-language') captured['Accept-Language'] = h.value;
   }
   if (Object.keys(captured).length > 0) {
     reqHeadersCache.set(details.requestId, captured);
@@ -669,8 +684,8 @@ async function onHeadersReceived(details) {
   }
   await ensureReady();
 
+  // Keep reqHeadersCache intact across 301/302 redirects; cleaned up in onCompleted/onErrorOccurred.
   const reqHdrs = reqHeadersCache.get(details.requestId) || {};
-  reqHeadersCache.delete(details.requestId);
 
   const classified = classifyResponse(
     details.url,
@@ -680,12 +695,26 @@ async function onHeadersReceived(details) {
   );
   if (!classified) return;
 
-  // Ensure Referer fallback to initiator / documentUrl if browser omitted it
+  // Preserve exact browser headers; when player is inside a cross-origin iframe,
+  // derive Referer/Origin from Origin or details.documentUrl/initiator (never outer pageUrl).
   const headers = { ...reqHdrs };
-  if (!headers.Referer && (details.documentUrl || details.initiator)) {
-    const ref = details.documentUrl || details.initiator;
-    if (/^https?:\/\//i.test(ref)) {
-      headers.Referer = ref;
+  const initiator = details.documentUrl || details.initiator || '';
+  if (!headers.Origin && /^https?:\/\//i.test(initiator)) {
+    try {
+      const initOrigin = new URL(initiator).origin;
+      const reqOrigin = new URL(details.url).origin;
+      if (initOrigin !== reqOrigin) {
+        headers.Origin = initOrigin;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  if (!headers.Referer) {
+    if (headers.Origin && /^https?:\/\//i.test(headers.Origin)) {
+      headers.Referer = ensureRefererFormat(headers.Origin);
+    } else if (/^https?:\/\//i.test(initiator)) {
+      headers.Referer = ensureRefererFormat(initiator);
     }
   }
 
@@ -695,6 +724,12 @@ async function onHeadersReceived(details) {
     headers,
     source: 'network',
   });
+}
+
+function cleanupReqHeaders(details) {
+  if (details?.requestId) {
+    reqHeadersCache.delete(details.requestId);
+  }
 }
 
 function registerWebRequestListeners() {
@@ -719,6 +754,13 @@ function registerWebRequestListeners() {
     } catch {
       // webRequest unavailable
     }
+  }
+
+  try {
+    ext.webRequest.onCompleted.addListener(cleanupReqHeaders, filter);
+    ext.webRequest.onErrorOccurred.addListener(cleanupReqHeaders, filter);
+  } catch {
+    // ignore
   }
 }
 
@@ -819,12 +861,22 @@ async function filgerFetch(path, init = {}, overrideSettings = null) {
 
 function buildSafeRequestHeaders(capturedHeaders, pageUrl, includeCookies) {
   const out = {};
-  if (capturedHeaders?.Referer) out.Referer = capturedHeaders.Referer;
-  else if (pageUrl && /^https?:\/\//i.test(pageUrl)) out.Referer = pageUrl;
+  if (capturedHeaders?.Referer) {
+    out.Referer = capturedHeaders.Referer;
+  } else if (capturedHeaders?.Origin && /^https?:\/\//i.test(capturedHeaders.Origin)) {
+    out.Referer = ensureRefererFormat(capturedHeaders.Origin);
+  } else if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
+    out.Referer = pageUrl;
+  }
 
   if (capturedHeaders?.Origin) out.Origin = capturedHeaders.Origin;
   if (capturedHeaders?.['User-Agent']) out['User-Agent'] = capturedHeaders['User-Agent'];
-  if (includeCookies && capturedHeaders?.Cookie) out.Cookie = capturedHeaders.Cookie;
+  if (capturedHeaders?.Accept) out.Accept = capturedHeaders.Accept;
+  if (capturedHeaders?.['Accept-Language']) out['Accept-Language'] = capturedHeaders['Accept-Language'];
+  if (includeCookies) {
+    if (capturedHeaders?.Cookie) out.Cookie = capturedHeaders.Cookie;
+    if (capturedHeaders?.Authorization) out.Authorization = capturedHeaders.Authorization;
+  }
   return out;
 }
 

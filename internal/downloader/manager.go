@@ -340,7 +340,7 @@ func (m *Manager) Enqueue(ctx context.Context, req EnqueueRequest) (*Task, error
 		engine = "auto"
 	}
 	switch engine {
-	case "auto", "http", "stream", "ytdlp":
+	case "auto", "http", "stream", "ffmpeg", "ytdlp":
 	default:
 		engine = "auto"
 	}

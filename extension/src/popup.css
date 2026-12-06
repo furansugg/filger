@@ -295,8 +295,23 @@ body {
 .dest-opts {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   margin-top: 6px;
+}
+.mini-select {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-sec);
+  font-size: 10.5px;
+  outline: none;
+  cursor: pointer;
+}
+.badge-hdr {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
 }
 .mini-check {
   display: inline-flex;

@@ -90,6 +90,23 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 			m.persistProgress(*t)
 			m.broadcast(*t)
 			runErr = m.runYtdlpDownload(ctx, ytdlpPath, t, mountRoot, followSymlinks)
+			// On HLS/DASH streams, if yt-dlp fails before downloading any data (e.g. generic extractor 403/parse failure),
+			// automatically fall back to FFmpeg stream copy when available.
+			if runErr != nil && ctx.Err() == nil && (t.Engine == "auto" || t.Engine == "stream") &&
+				(kind == "hls" || kind == "dash") && t.DownloadedBytes == 0 && m.cfg.FFmpegPath != "" {
+				t.ResolvedEngine = "ffmpeg"
+				t.Progress = 0
+				t.SpeedBps = 0
+				t.EtaSec = 0
+				m.persistProgress(*t)
+				m.broadcast(*t)
+				if ffErr := m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks); ffErr == nil {
+					runErr = nil
+				} else {
+					// Preserve original yt-dlp error alongside ffmpeg hint for clarity.
+					runErr = fmt.Errorf("%w (FFmpeg fallback also failed: %v)", runErr, ffErr)
+				}
+			}
 		}
 	case "ffmpeg":
 		if m.cfg.FFmpegPath == "" {
@@ -391,9 +408,7 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		}
 	}
 
-	for k, v := range t.Headers {
-		args = append(args, "--add-header", fmt.Sprintf("%s:%s", k, v))
-	}
+	args = appendYtdlpHeaderArgs(args, t.Headers)
 	args = append(args, t.URL)
 
 	cmd := exec.CommandContext(ctx, ytdlpPath, args...)
@@ -564,6 +579,9 @@ func (m *Manager) runFFmpegStreamDownload(ctx context.Context, t *Task, mountRoo
 			"-show_entries", "format=duration",
 			"-of", "default=noprint_wrappers=1:nokey=1",
 		}
+		if ua := strings.TrimSpace(t.Headers["User-Agent"]); ua != "" {
+			pArgs = append(pArgs, "-user_agent", ua)
+		}
 		if hdrStr := formatFFmpegHeaders(t.Headers); hdrStr != "" {
 			pArgs = append(pArgs, "-headers", hdrStr)
 		}
@@ -583,6 +601,9 @@ func (m *Manager) runFFmpegStreamDownload(ctx context.Context, t *Task, mountRoo
 		"-y",
 		// Strict protocol whitelist blocks local file LFI inside malicious .m3u8/.mpd manifests.
 		"-protocol_whitelist", "https,http,tcp,tls,crypto",
+	}
+	if ua := strings.TrimSpace(t.Headers["User-Agent"]); ua != "" {
+		args = append(args, "-user_agent", ua)
 	}
 	if hdrStr := formatFFmpegHeaders(t.Headers); hdrStr != "" {
 		args = append(args, "-headers", hdrStr)

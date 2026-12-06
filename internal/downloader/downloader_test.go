@@ -581,3 +581,33 @@ func TestSubtitleAutoDetectionAndSidecarDownload(t *testing.T) {
 		t.Fatalf("sidecar subtitle content mismatch")
 	}
 }
+
+func TestHeaderFormattingForYtdlpAndFFmpeg(t *testing.T) {
+	hdrs := map[string]string{
+		"Referer":    "https://embed.example.com/",
+		"Origin":     "https://embed.example.com",
+		"User-Agent": "Mozilla/5.0 TestAgent",
+		"Cookie":     "sid=abc123",
+	}
+
+	ytArgs := appendYtdlpHeaderArgs(nil, hdrs)
+	joined := strings.Join(ytArgs, "|")
+	for _, want := range []string{
+		"--referer|https://embed.example.com/",
+		"--user-agent|Mozilla/5.0 TestAgent",
+		"--add-header|Origin: https://embed.example.com",
+		"--add-header|Cookie: sid=abc123",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("yt-dlp args missing %q in %q", want, joined)
+		}
+	}
+
+	ffHdrs := formatFFmpegHeaders(hdrs)
+	if strings.Contains(ffHdrs, "User-Agent:") {
+		t.Fatalf("expected User-Agent to be passed via -user_agent, not -headers: %q", ffHdrs)
+	}
+	if !strings.Contains(ffHdrs, "Referer: https://embed.example.com/\r\n") || !strings.Contains(ffHdrs, "Origin: https://embed.example.com\r\n") {
+		t.Fatalf("unexpected ffmpeg headers: %q", ffHdrs)
+	}
+}
