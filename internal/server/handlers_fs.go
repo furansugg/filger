@@ -331,6 +331,8 @@ func serveRawFileSafely(w http.ResponseWriter, r *http.Request, absPath string, 
 		if disp != "" {
 			w.Header().Set("Content-Disposition", disp)
 		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
 
 	http.ServeContent(w, r, name, info.ModTime(), f)

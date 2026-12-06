@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -442,10 +443,45 @@ func (s *Server) handlePublicShareHLSPlaylist(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusServiceUnavailable, "transcoding unavailable")
 		return
 	}
+	quality := chi.URLParam(r, "quality")
+	if prev := strings.TrimSpace(r.URL.Query().Get("prev")); prev != "" && prev != quality {
+		s.transcode.StopWorker(info.Key, prev)
+	}
+	startSeg := 0
+	if rawStart := strings.TrimSpace(r.URL.Query().Get("start")); rawStart != "" {
+		if sec, err := strconv.ParseFloat(rawStart, 64); err == nil && sec > 0 {
+			startSeg = int(sec) / media.HLSSegmentDurationSec
+		}
+	}
+	s.transcode.Prewarm(absPath, info, quality, startSeg)
+
 	playlist := media.GenerateVODPlaylist(info.Duration, url.Values{"path": {cleanSub}}.Encode())
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(playlist))
+}
+
+func (s *Server) handlePublicShareVideoStop(w http.ResponseWriter, r *http.Request) {
+	_, _, code, err := s.resolvePublicShare(r, true)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	var body struct {
+		Key     string `json:"key"`
+		Quality string `json:"quality"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key := strings.TrimSpace(body.Key)
+	if !isSafeCacheKey(key) {
+		writeError(w, http.StatusBadRequest, "invalid video key")
+		return
+	}
+	s.transcode.StopWorker(key, strings.TrimSpace(body.Quality))
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
 }
 
 func (s *Server) handlePublicShareHLSSegment(w http.ResponseWriter, r *http.Request) {

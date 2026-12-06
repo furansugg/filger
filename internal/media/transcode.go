@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const HLSSegmentDurationSec = 4
+const HLSSegmentDurationSec = 2
 
 type QualityOption struct {
 	ID          string `json:"id"`
@@ -379,6 +379,7 @@ func (e *Engine) GetSegment(ctx context.Context, absPath string, info *VideoInfo
 	}
 
 	needStart := false
+	var oldDone chan struct{}
 	e.mu.Lock()
 	w, exists := e.workers[workerKey]
 	if !exists {
@@ -390,17 +391,29 @@ func (e *Engine) GetSegment(ctx context.Context, absPath string, info *VideoInfo
 		case <-w.done:
 			needStart = true
 		default:
-			if segIndex < w.startSeg || segIndex > w.startSeg+8 {
+			if segIndex < w.startSeg || segIndex > w.startSeg+12 {
 				// User sought far outside active window: check latest written segment first.
 				latest := highestSegmentInDir(dir)
-				if segIndex < w.startSeg || segIndex > latest+4 {
+				if segIndex < w.startSeg || segIndex > latest+6 {
 					w.cancel()
+					oldDone = w.done
 					needStart = true
 				}
 			}
 		}
 	}
 	e.mu.Unlock()
+
+	if oldDone != nil {
+		// Wait briefly for cancelled worker to exit and release its semaphore slot before restarting.
+		select {
+		case <-oldDone:
+		case <-time.After(1500 * time.Millisecond):
+		case <-ctx.Done():
+			lk.Unlock()
+			return "", ctx.Err()
+		}
+	}
 
 	if needStart {
 		if err := e.startWorker(absPath, info, quality, segIndex, dir); err != nil {
@@ -413,7 +426,7 @@ func (e *Engine) GetSegment(ctx context.Context, absPath string, info *VideoInfo
 	// Wait for requested segment to be atomically written by FFmpeg (-hls_flags temp_file).
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
-	ticker := time.NewTicker(60 * time.Millisecond)
+	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
@@ -447,8 +460,134 @@ func (e *Engine) GetSegment(ctx context.Context, absPath string, info *VideoInfo
 	}
 }
 
+// Prewarm asynchronously kicks off FFmpeg at startSeg when a playlist is requested so
+// encoding runs in parallel with the HTTP round-trip before hls.js fetches the first segment.
+func (e *Engine) Prewarm(absPath string, info *VideoInfo, quality string, startSeg int) {
+	if !e.enabled || info == nil || !isValidQualityID(quality) {
+		return
+	}
+	if startSeg < 0 {
+		startSeg = 0
+	}
+	go func() {
+		dir := filepath.Join(e.hlsCacheDir, info.Key, quality)
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return
+		}
+		segFile := filepath.Join(dir, fmt.Sprintf("seg_%05d.ts", startSeg))
+		if st, err := os.Stat(segFile); err == nil && st.Size() > 0 {
+			return
+		}
+
+		workerKey := info.Key + ":" + quality
+		lk := e.keyLock(workerKey)
+		lk.Lock()
+		defer lk.Unlock()
+
+		if st, err := os.Stat(segFile); err == nil && st.Size() > 0 {
+			return
+		}
+
+		var oldDone chan struct{}
+		e.mu.Lock()
+		if w, ok := e.workers[workerKey]; ok {
+			select {
+			case <-w.done:
+			default:
+				latest := highestSegmentInDir(dir)
+				if startSeg >= w.startSeg && startSeg <= max(w.startSeg+12, latest+6) {
+					w.lastAccess = time.Now()
+					e.mu.Unlock()
+					return
+				}
+				w.cancel()
+				oldDone = w.done
+			}
+		}
+		e.mu.Unlock()
+
+		if oldDone != nil {
+			select {
+			case <-oldDone:
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
+		_ = e.startWorker(absPath, info, quality, startSeg, dir)
+	}()
+}
+
+// StopWorker cancels a specific active transcode worker (e.g. when switching quality) and frees its CPU/slot.
+func (e *Engine) StopWorker(videoKey, quality string) {
+	if videoKey == "" {
+		return
+	}
+	if quality == "" {
+		e.StopVideoWorkers(videoKey, "")
+		return
+	}
+	workerKey := videoKey + ":" + quality
+	var done chan struct{}
+	e.mu.Lock()
+	if w, ok := e.workers[workerKey]; ok {
+		w.cancel()
+		done = w.done
+		delete(e.workers, workerKey)
+	}
+	e.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+}
+
+// StopVideoWorkers cancels all active transcode workers for videoKey except keepQuality.
+func (e *Engine) StopVideoWorkers(videoKey, keepQuality string) {
+	if videoKey == "" {
+		return
+	}
+	prefix := videoKey + ":"
+	keepKey := ""
+	if keepQuality != "" {
+		keepKey = videoKey + ":" + keepQuality
+	}
+	var waitChans []chan struct{}
+	e.mu.Lock()
+	for k, w := range e.workers {
+		if strings.HasPrefix(k, prefix) && k != keepKey {
+			w.cancel()
+			waitChans = append(waitChans, w.done)
+			delete(e.workers, k)
+		}
+	}
+	e.mu.Unlock()
+	for _, ch := range waitChans {
+		select {
+		case <-ch:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+}
+
 func (e *Engine) startWorker(absPath string, info *VideoInfo, quality string, startSeg int, dir string) error {
 	workerKey := info.Key + ":" + quality
+
+	// Cancel any lingering worker for the same key BEFORE acquiring a semaphore slot to avoid self-deadlock.
+	var oldDone chan struct{}
+	e.mu.Lock()
+	if old, ok := e.workers[workerKey]; ok {
+		old.cancel()
+		oldDone = old.done
+		delete(e.workers, workerKey)
+	}
+	e.mu.Unlock()
+	if oldDone != nil {
+		select {
+		case <-oldDone:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
 
 	// Acquire bounded concurrency slot (wait up to 10s).
 	select {
@@ -469,9 +608,6 @@ func (e *Engine) startWorker(absPath string, info *VideoInfo, quality string, st
 	}
 
 	e.mu.Lock()
-	if old, ok := e.workers[workerKey]; ok {
-		old.cancel()
-	}
 	e.workers[workerKey] = w
 	e.mu.Unlock()
 
@@ -511,9 +647,15 @@ func (e *Engine) buildFFmpegHLSArgs(absPath string, info *VideoInfo, quality str
 	playlistOut := filepath.Join(dir, "worker.m3u8")
 
 	args := []string{
+		"-nostdin",
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
+	}
+
+	isRemux := quality == "original" && info.Remuxable
+	if !isRemux && e.activeEncoder == "h264_vaapi" {
+		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
 	}
 
 	// Fast input seek BEFORE -i for instant jump into long videos.
@@ -522,13 +664,14 @@ func (e *Engine) buildFFmpegHLSArgs(absPath string, info *VideoInfo, quality str
 	}
 
 	args = append(args,
+		"-fflags", "+genpts",
 		"-i", absPath,
 		"-map", "0:v:0",
 		"-map", "0:a:0?",
 	)
 
 	// Determine video encoding vs Smart Remux (-c:v copy).
-	if quality == "original" && info.Remuxable {
+	if isRemux {
 		args = append(args, "-c:v", "copy")
 	} else {
 		tier := findTier(quality)
@@ -545,14 +688,21 @@ func (e *Engine) buildFFmpegHLSArgs(absPath string, info *VideoInfo, quality str
 			}
 		}
 
-		scaleFilter := fmt.Sprintf("scale=-2:min(%d\\,ih):flags=fast_bilinear,format=yuv420p", height)
-		args = append(args, "-vf", scaleFilter)
+		if e.activeEncoder == "h264_vaapi" {
+			scaleFilter := fmt.Sprintf("format=nv12,hwupload,scale_vaapi=w=-2:h=min(%d\\,ih)", height)
+			args = append(args, "-vf", scaleFilter)
+		} else {
+			scaleFilter := fmt.Sprintf("scale=-2:min(%d\\,ih):flags=fast_bilinear,format=yuv420p", height)
+			args = append(args, "-vf", scaleFilter)
+		}
 		args = append(args, encoderArgs(e.activeEncoder, bitrate)...)
 		// Enforce keyframe alignment at segment boundaries for seamless seeking & quality switches.
 		args = append(args,
 			"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", HLSSegmentDurationSec),
-			"-sc_threshold", "0",
 		)
+		if e.activeEncoder == "libx264" {
+			args = append(args, "-sc_threshold", "0")
+		}
 	}
 
 	// Audio: universal stereo AAC for full browser compatibility (fixes AC3/DTS in MKV).
@@ -589,13 +739,18 @@ func encoderArgs(encoder string, bitrateKbps int) []string {
 
 	switch encoder {
 	case "h264_nvenc":
-		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
+		return []string{"-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-zerolatency", "1", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
 	case "h264_qsv":
 		return []string{"-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
 	case "h264_amf":
 		return []string{"-c:v", "h264_amf", "-quality", "speed", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
+	case "h264_vaapi":
+		return []string{"-c:v", "h264_vaapi", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
+	case "h264_videotoolbox":
+		return []string{"-c:v", "h264_videotoolbox", "-realtime", "1", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
 	default:
-		return []string{"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
+		// superfast + zerolatency removes x264 lookahead stalls and is 2-3x faster on CPU-only VPS hosts.
+		return []string{"-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency", "-profile:v", "main", "-b:v", br, "-maxrate", maxr, "-bufsize", buf}
 	}
 }
 
@@ -833,8 +988,18 @@ func detectEncoder(ffmpegPath, hwaccel string) string {
 			return "h264_amf"
 		}
 		return "libx264"
+	case "vaapi":
+		if testEncoder(ffmpegPath, "h264_vaapi") {
+			return "h264_vaapi"
+		}
+		return "libx264"
+	case "videotoolbox":
+		if testEncoder(ffmpegPath, "h264_videotoolbox") {
+			return "h264_videotoolbox"
+		}
+		return "libx264"
 	default: // "auto"
-		for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_amf"} {
+		for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_amf", "h264_vaapi", "h264_videotoolbox"} {
 			if testEncoder(ffmpegPath, enc) {
 				return enc
 			}
@@ -847,13 +1012,30 @@ func testEncoder(ffmpegPath, enc string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpegPath,
-		"-hide_banner", "-loglevel", "error",
-		"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
-		"-frames:v", "1",
-		"-c:v", enc,
-		"-f", "null", "-",
-	)
+	var args []string
+	if enc == "h264_vaapi" {
+		if _, err := os.Stat("/dev/dri/renderD128"); err != nil {
+			return false
+		}
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-vaapi_device", "/dev/dri/renderD128",
+			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
+			"-vf", "format=nv12,hwupload",
+			"-frames:v", "1",
+			"-c:v", "h264_vaapi",
+			"-f", "null", "-",
+		}
+	} else {
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1",
+			"-frames:v", "1",
+			"-c:v", enc,
+			"-f", "null", "-",
+		}
+	}
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
 	cmd.Stderr = &stderr
 	return cmd.Run() == nil
 }

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -25,6 +26,9 @@ const MaxThumbDimension = 320
 type ThumbService struct {
 	cacheDir   string
 	ffmpegPath string
+	sem        chan struct{}
+	mu         sync.Mutex
+	keyLocks   map[string]*sync.Mutex
 }
 
 func NewThumbService(cacheDir, ffmpegPath string) *ThumbService {
@@ -32,7 +36,20 @@ func NewThumbService(cacheDir, ffmpegPath string) *ThumbService {
 	return &ThumbService{
 		cacheDir:   cacheDir,
 		ffmpegPath: ffmpegPath,
+		sem:        make(chan struct{}, 2), // cap concurrent thumbnail renders so video playback is never starved
+		keyLocks:   make(map[string]*sync.Mutex),
 	}
+}
+
+func (s *ThumbService) lockFor(key string) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.keyLocks[key]
+	if !ok {
+		lk = &sync.Mutex{}
+		s.keyLocks[key] = lk
+	}
+	return lk
 }
 
 func FileCacheKey(absPath string, info os.FileInfo) string {
@@ -55,6 +72,22 @@ func (s *ThumbService) GetOrCreate(ctx context.Context, absPath string, category
 	outPath := filepath.Join(s.cacheDir, key+".jpg")
 	if st, err := os.Stat(outPath); err == nil && st.Size() > 0 {
 		return outPath, nil
+	}
+
+	// Single-flight lock per file key so duplicate requests don't spawn duplicate FFmpeg jobs.
+	lk := s.lockFor(key)
+	lk.Lock()
+	defer lk.Unlock()
+	if st, err := os.Stat(outPath); err == nil && st.Size() > 0 {
+		return outPath, nil
+	}
+
+	// Bounded concurrency semaphore (respects request cancellation).
+	select {
+	case s.sem <- struct{}{}:
+		defer func() { <-s.sem }()
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 
 	switch category {
@@ -137,8 +170,10 @@ func (s *ThumbService) renderVideoThumb(ctx context.Context, srcPath, dstPath st
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
+		"-threads", "1",
 		"-ss", "00:00:02",
 		"-i", srcPath,
+		"-an", "-sn", "-dn",
 		"-vframes", "1",
 		"-vf", fmt.Sprintf("scale=%d:-2:force_original_aspect_ratio=decrease", MaxThumbDimension),
 		"-q:v", "4",
@@ -147,7 +182,7 @@ func (s *ThumbService) renderVideoThumb(ctx context.Context, srcPath, dstPath st
 	cmd := exec.CommandContext(tctx, s.ffmpegPath, args...)
 	if err := cmd.Run(); err != nil {
 		// Retry at 00:00:00 for very short videos (< 2s)
-		args[5] = "00:00:00"
+		args[7] = "00:00:00"
 		cmd2 := exec.CommandContext(tctx, s.ffmpegPath, args...)
 		if err2 := cmd2.Run(); err2 != nil {
 			_ = os.Remove(tmpPath)

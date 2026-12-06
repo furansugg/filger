@@ -88,7 +88,7 @@ func Default() *Config {
 			TrickplayEnabled:        true,
 			MaxConcurrentTranscodes: 2,
 			TranscodeCacheMaxMB:     1024,
-			TranscodeIdleTimeoutSec: 60,
+			TranscodeIdleTimeoutSec: 30,
 		},
 		Logging: LoggingConfig{
 			Level: "info",
@@ -202,7 +202,7 @@ func (c *Config) Normalize() {
 		c.Media.TranscodeCacheMaxMB = 1024
 	}
 	if c.Media.TranscodeIdleTimeoutSec <= 0 {
-		c.Media.TranscodeIdleTimeoutSec = 60
+		c.Media.TranscodeIdleTimeoutSec = 30
 	}
 	if c.Media.HWAccel == "" {
 		c.Media.HWAccel = "auto"

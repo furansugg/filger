@@ -192,6 +192,17 @@ export const api = {
     ),
   videoSubtitleUrl: (mount: string, relPath: string) =>
     `/api/v1/media/video/subtitles?${new URLSearchParams({ mount, path: relPath }).toString()}`,
+  videoStop: (key: string, quality = '') =>
+    fetch('/api/v1/media/video/stop', {
+      method: 'POST',
+      credentials: 'include',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Filger-CSRF': getCsrfToken(),
+      },
+      body: JSON.stringify({ key, quality }),
+    }).catch(() => {}),
 
   // Archive & Jobs
   compress: (mount: string, paths: string[], targetDir: string, archiveName: string) =>
@@ -281,6 +292,14 @@ export const api = {
     ),
   publicShareSubtitleUrl: (token: string, relPath: string) =>
     `/api/v1/public/shares/${encodeURIComponent(token)}/video/subtitles?${new URLSearchParams({ path: relPath }).toString()}`,
+  publicShareVideoStop: (token: string, key: string, quality = '') =>
+    fetch(`/api/v1/public/shares/${encodeURIComponent(token)}/video/stop`, {
+      method: 'POST',
+      credentials: 'include',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, quality }),
+    }).catch(() => {}),
 
   // Admin
   adminListMounts: () => apiFetch<{ mounts: Mount[] }>('/api/v1/admin/mounts'),

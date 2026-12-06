@@ -108,6 +108,12 @@ func (s *TrickplayService) generateAsync(absPath, key string, durationSec float6
 	s.sem <- struct{}{}
 	defer func() { <-s.sem }()
 
+	// For longer videos, yield briefly so initial video playback (Direct Play range
+	// or HLS seg_00000.ts) gets full CPU and disk I/O priority before sprite extraction.
+	if durationSec > 120 {
+		time.Sleep(3 * time.Second)
+	}
+
 	maxTiles := TrickplayGridCols * TrickplayGridRows
 	interval := math.Max(1, math.Ceil(durationSec/float64(maxTiles)))
 	frameCount := int(math.Ceil(durationSec / interval))
@@ -137,25 +143,51 @@ func (s *TrickplayService) generateAsync(absPath, key string, durationSec float6
 		TrickplayGridCols, TrickplayGridRows,
 	)
 
-	args := []string{
+	// Fast path: decode ONLY keyframes (-skip_frame nokey) with single thread and no audio/sub decoding.
+	// This avoids 100% CPU full-movie software decoding and is 30x-100x faster on large videos.
+	fastArgs := []string{
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
+		"-threads", "1",
+		"-skip_frame", "nokey",
 		"-i", absPath,
+		"-an", "-sn", "-dn",
 		"-vf", vf,
 		"-frames:v", "1",
 		"-q:v", "6",
 		tmpSprite,
 	}
 
-	cmd := exec.CommandContext(ctx, s.ffmpegPath, args...)
-	if err := cmd.Run(); err != nil {
-		_ = os.Remove(tmpSprite)
-		return
+	ok := false
+	if err := exec.CommandContext(ctx, s.ffmpegPath, fastArgs...).Run(); err == nil {
+		if st, serr := os.Stat(tmpSprite); serr == nil && st.Size() > 0 {
+			ok = true
+		}
 	}
-	if st, err := os.Stat(tmpSprite); err != nil || st.Size() == 0 {
+	if !ok {
 		_ = os.Remove(tmpSprite)
-		return
+		// Fallback for unusual streams with a single keyframe: still cap threads & skip audio/subs.
+		fallbackArgs := []string{
+			"-hide_banner",
+			"-loglevel", "error",
+			"-y",
+			"-threads", "1",
+			"-i", absPath,
+			"-an", "-sn", "-dn",
+			"-vf", vf,
+			"-frames:v", "1",
+			"-q:v", "6",
+			tmpSprite,
+		}
+		if err := exec.CommandContext(ctx, s.ffmpegPath, fallbackArgs...).Run(); err != nil {
+			_ = os.Remove(tmpSprite)
+			return
+		}
+		if st, err := os.Stat(tmpSprite); err != nil || st.Size() == 0 {
+			_ = os.Remove(tmpSprite)
+			return
+		}
 	}
 	if err := os.Rename(tmpSprite, finalSprite); err != nil {
 		_ = os.Remove(tmpSprite)

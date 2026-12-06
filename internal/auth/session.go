@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,8 +54,10 @@ type Session struct {
 }
 
 type Service struct {
-	db         *sql.DB
-	sessionTTL time.Duration
+	db            *sql.DB
+	sessionTTL    time.Duration
+	lastSeenMu    sync.Mutex
+	lastSeenTouch map[string]time.Time
 }
 
 func NewService(db *sql.DB, sessionTTLHours int) *Service {
@@ -62,8 +65,9 @@ func NewService(db *sql.DB, sessionTTLHours int) *Service {
 		sessionTTLHours = 168
 	}
 	return &Service{
-		db:         db,
-		sessionTTL: time.Duration(sessionTTLHours) * time.Hour,
+		db:            db,
+		sessionTTL:    time.Duration(sessionTTLHours) * time.Hour,
+		lastSeenTouch: make(map[string]time.Time),
 	}
 }
 
@@ -225,11 +229,26 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (*User, 
 		return nil, nil, ErrSessionInvalid
 	}
 
-	_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ? WHERE id = ?`, time.Now().UTC().Format(time.RFC3339), sess.ID)
+	// Throttle last_seen_at writes to at most once every 5 minutes per session so
+	// high-frequency video Range / HLS segment / thumbnail requests don't contend on SQLite writes.
+	now := time.Now().UTC()
+	shouldTouch := false
+	s.lastSeenMu.Lock()
+	if prev, ok := s.lastSeenTouch[sess.ID]; !ok || now.Sub(prev) >= 5*time.Minute {
+		s.lastSeenTouch[sess.ID] = now
+		shouldTouch = true
+	}
+	s.lastSeenMu.Unlock()
+	if shouldTouch {
+		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ? WHERE id = ?`, now.Format(time.RFC3339), sess.ID)
+	}
 	return &u, &sess, nil
 }
 
 func (s *Service) RevokeSession(ctx context.Context, sessionID string) error {
+	s.lastSeenMu.Lock()
+	delete(s.lastSeenTouch, sessionID)
+	s.lastSeenMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID)
 	return err
 }

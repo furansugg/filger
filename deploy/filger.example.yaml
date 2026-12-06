@@ -33,12 +33,12 @@ media:
   transcode_enabled: true        # Auto-disabled gracefully if ffmpeg/ffprobe is not installed
   ffmpeg_path: ""                # Empty = auto-detect from PATH
   ffprobe_path: ""               # Empty = auto-detect from PATH
-  hwaccel: "auto"                # "auto" (probes nvenc/qsv/amf -> fallback libx264) | "none" | "nvenc" | "qsv" | "amf"
+  hwaccel: "auto"                # "auto" (probes nvenc/qsv/amf/vaapi/videotoolbox -> fallback libx264) | "none" | "nvenc" | "qsv" | "amf" | "vaapi" | "videotoolbox"
   sidecar_subtitles: true        # Auto-detect .srt / .vtt and convert .srt -> WebVTT on the fly
   trickplay_enabled: true        # Generate 10x10 JPEG sprite sheet for 0ms timeline hover preview
   max_concurrent_transcodes: 2
   transcode_cache_max_mb: 1024
-  transcode_idle_timeout_sec: 60
+  transcode_idle_timeout_sec: 30
 
 logging:
   level: "info"

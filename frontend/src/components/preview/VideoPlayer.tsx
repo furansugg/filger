@@ -25,13 +25,43 @@ interface VideoPlayerProps {
   publicShareToken?: string;
 }
 
-function detectSmartMobileQuality(qualities: QualityOption[]): string {
-  const conn = (navigator as unknown as { connection?: { effectiveType?: string; downlink?: number } }).connection;
+function detectSmartInitialQuality(info: VideoInfo): string {
+  const qualities = info.qualities;
+  const first = qualities[0];
+  if (!first) return 'original';
+
+  const conn = (navigator as unknown as {
+    connection?: { effectiveType?: string; downlink?: number; saveData?: boolean };
+  }).connection;
   const isMobile = window.innerWidth < 768;
-  const slow = conn?.effectiveType === '2g' || conn?.effectiveType === '3g' || (conn?.downlink && conn.downlink < 4);
-  if (slow && qualities.some((q) => q.id === '360p')) return '360p';
-  if ((isMobile || (conn?.downlink && conn.downlink < 10)) && qualities.some((q) => q.id === '480p')) return '480p';
-  return qualities[0]?.id || 'original';
+  const verySlow =
+    conn?.saveData === true ||
+    conn?.effectiveType === '2g' ||
+    conn?.effectiveType === '3g' ||
+    (typeof conn?.downlink === 'number' && conn.downlink > 0 && conn.downlink < 2.5);
+
+  if (verySlow && qualities.some((q) => q.id === '360p')) return '360p';
+
+  // Prefer zero-CPU Direct Play / Smart Remux whenever available so Desktop & fast WiFi start
+  // instantaneously. Only auto-downscale on mobile when the source is 4K or >6 Mbps.
+  if (first.mode === 'direct' || first.mode === 'remux') {
+    const heavyForMobile = isMobile && (info.height > 1080 || info.bitrateKbps > 6000);
+    if (heavyForMobile && qualities.some((q) => q.id === '480p')) return '480p';
+    return first.id;
+  }
+
+  // If the original stream itself requires full transcoding, start at 720p on mobile to keep startup snappy.
+  if (isMobile && qualities.some((q) => q.id === '720p')) return '720p';
+  return first.id;
+}
+
+function buildHLSPlaylistURL(baseUrl: string, startSec: number, prevQuality?: string): string {
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const params = new URLSearchParams();
+  if (startSec > 1) params.set('start', String(Math.floor(startSec)));
+  if (prevQuality) params.set('prev', prevQuality);
+  const qs = params.toString();
+  return qs ? `${baseUrl}${sep}${qs}` : baseUrl;
 }
 
 export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: VideoPlayerProps) {
@@ -89,7 +119,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         setRawUrl(res.rawUrl);
         setDuration(res.video.duration || 0);
 
-        const initialQ = smartAuto ? detectSmartMobileQuality(res.video.qualities) : res.video.qualities[0]?.id || 'original';
+        const initialQ = smartAuto ? detectSmartInitialQuality(res.video) : res.video.qualities[0]?.id || 'original';
         setSelectedQuality(initialQ);
 
         if (res.video.subtitles.length > 0) {
@@ -139,9 +169,31 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     [info, selectedQuality],
   );
 
+  const activeKeyRef = useRef('');
+  const activeModeRef = useRef<string>('direct');
+  useEffect(() => {
+    activeKeyRef.current = info?.key || '';
+  }, [info]);
+  useEffect(() => {
+    activeModeRef.current = activeQualityObj?.mode || 'direct';
+  }, [activeQualityObj]);
+
+  const stopActiveTranscode = useCallback(
+    (quality = '') => {
+      const key = activeKeyRef.current;
+      if (!key) return;
+      if (publicShareToken) {
+        api.publicShareVideoStop(publicShareToken, key, quality);
+      } else {
+        api.videoStop(key, quality);
+      }
+    },
+    [publicShareToken],
+  );
+
   // Attach media source (Direct Play or hls.js) while preserving playback timestamp!
   const attachSource = useCallback(
-    (qualityOpt: QualityOption, resumeTime: number, shouldPlay: boolean) => {
+    (qualityOpt: QualityOption, resumeTime: number, shouldPlay: boolean, prevQuality?: string) => {
       const video = videoRef.current;
       if (!video) return;
 
@@ -166,11 +218,16 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       };
 
       if (qualityOpt.mode === 'direct') {
+        if (prevQuality) {
+          stopActiveTranscode(prevQuality);
+        }
         video.src = qualityOpt.playlistUrl || rawUrl;
         video.load();
         video.addEventListener('loadedmetadata', restorePosition, { once: true });
         return;
       }
+
+      const playlistUrl = buildHLSPlaylistURL(qualityOpt.playlistUrl, resumeTime, prevQuality);
 
       // HLS stream via hls.js (or native Safari HLS)
       if (Hls.isSupported()) {
@@ -178,13 +235,18 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           startPosition: resumeTime > 0.5 ? resumeTime : 0,
           enableWorker: true,
           lowLatencyMode: false,
-          maxBufferLength: 20,
+          maxBufferLength: 16,
+          maxMaxBufferLength: 30,
+          maxBufferHole: 0.5,
+          nudgeMaxRetry: 5,
+          fragLoadingTimeOut: 30000,
+          fragLoadingMaxRetry: 4,
           xhrSetup: (xhr) => {
             xhr.withCredentials = true;
           },
         });
         hlsRef.current = hls;
-        hls.loadSource(qualityOpt.playlistUrl);
+        hls.loadSource(playlistUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           restorePosition();
@@ -202,7 +264,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           }
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = qualityOpt.playlistUrl;
+        video.src = playlistUrl;
         video.addEventListener('loadedmetadata', restorePosition, { once: true });
       } else {
         // Fallback to raw direct stream
@@ -210,7 +272,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         video.addEventListener('loadedmetadata', restorePosition, { once: true });
       }
     },
-    [rawUrl, speed],
+    [rawUrl, speed, stopActiveTranscode],
   );
 
   // Initial attachment once video metadata resolves
@@ -228,8 +290,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      if (activeModeRef.current !== 'direct') {
+        stopActiveTranscode();
+      }
     };
-  }, []);
+  }, [stopActiveTranscode]);
 
   // Switch quality preserving exact currentTime
   const handleSelectQuality = (opt: QualityOption) => {
@@ -237,13 +302,14 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       setQualityMenuOpen(false);
       return;
     }
+    const prevQ = selectedQuality;
     const video = videoRef.current;
     const savedTime = video ? video.currentTime : currentTime;
     const wasPlaying = video ? !video.paused : playing;
     setSwitchingQuality(true);
     setSelectedQuality(opt.id);
     setQualityMenuOpen(false);
-    attachSource(opt, savedTime, wasPlaying);
+    attachSource(opt, savedTime, wasPlaying, prevQ);
   };
 
   // Sync subtitle <track> mode
@@ -441,6 +507,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             }
           }}
           playsInline
+          preload="auto"
           crossOrigin="use-credentials"
           className="w-full h-full max-h-[65vh] object-contain cursor-pointer"
         >

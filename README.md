@@ -59,9 +59,9 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
 - **Smart Direct Play vs. Remux vs. HLS Transcode**:
   - Browser-native `.mp4` / `.webm` streams use **0% CPU Direct Play** (`HTTP Range 206`).
   - Non-native containers with H.264 video (such as `.mkv`) use **Smart Remux** (`-c:v copy` into HLS) for near-zero CPU overhead.
-  - Downscaled tiers stream on-demand via 4-second HLS segments (`hls.js`) with fast input seeking (`-ss`) and seamless timestamp preservation when switching resolutions.
-- **Automatic GPU Hardware Acceleration**: Probes available encoders at startup in priority order (`h264_nvenc` → `h264_qsv` → `h264_amf` → `libx264` fallback), with concurrent transcode semaphores and automatic idle worker + LRU cache cleanup.
-- **16:9 Timeline Hover & Touch Thumbnail Preview (Trickplay)**: Generates cached `10×10` JPEG sprite sheets (`160×90` frames) for instant, 0 ms timeline scrubbing previews on both desktop hover and mobile touch drag.
+  - Downscaled tiers stream on-demand via 2-second HLS segments (`hls.js`) with playlist pre-warming, fast input seeking (`-ss`), instant worker cancellation on quality switch/close, and seamless timestamp preservation.
+- **Automatic GPU Hardware Acceleration**: Probes available encoders at startup in priority order (`h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_vaapi` → `h264_videotoolbox` → `libx264 superfast+zerolatency` fallback), with concurrent transcode semaphores and automatic idle worker + LRU cache cleanup.
+- **16:9 Timeline Hover & Touch Thumbnail Preview (Trickplay)**: Generates cached `10×10` JPEG sprite sheets (`160×90` frames) using single-threaded keyframe-only decoding (`-skip_frame nokey`) for instant, 0 ms timeline scrubbing previews without competing with video playback.
 - **Sidecar Subtitles**: Automatically discovers adjacent `.srt` and `.vtt` subtitle tracks and converts `.srt` to WebVTT on the fly with instant `CC` toggling.
 - **Mobile Smart Auto**: Defaults mobile or constrained connections to `480p` / `360p` to save cellular bandwidth while allowing instant switching at any time.
 
@@ -191,10 +191,10 @@ When a user opens a video, Filger inspects the media stream via `ffprobe` (cache
 | Tier ID | Target Resolution | Video Bitrate | Audio Bitrate | Streaming Mode |
 | :--- | :--- | :---: | :---: | :--- |
 | `original` | Source resolution | Native | Native | **Direct Play** (`.mp4`/`.webm` H.264/VP8/VP9/AV1) · **Smart Remux** (`.mkv` H.264 copy) · **HLS Transcode** (fallback) |
-| `1080p` | `1920×1080` | `4500 kbps` | `192 kbps` | On-demand HLS (`4s` MPEG-TS segments) — offered when source > `1080p` |
-| `720p` | `1280×720` | `2500 kbps` | `128 kbps` | On-demand HLS (`4s` MPEG-TS segments) — offered when source > `720p` |
-| `480p` | `854×480` | `1200 kbps` | `128 kbps` | On-demand HLS (`4s` MPEG-TS segments) — offered when source > `480p` |
-| `360p` | `640×360` | `600 kbps` | `96 kbps` | On-demand HLS (`4s` MPEG-TS segments) — offered when source > `360p` |
+| `1080p` | `1920×1080` | `4500 kbps` | `192 kbps` | On-demand HLS (`2s` MPEG-TS segments) — offered when source > `1080p` |
+| `720p` | `1280×720` | `2500 kbps` | `128 kbps` | On-demand HLS (`2s` MPEG-TS segments) — offered when source > `720p` |
+| `480p` | `854×480` | `1200 kbps` | `128 kbps` | On-demand HLS (`2s` MPEG-TS segments) — offered when source > `480p` |
+| `360p` | `640×360` | `600 kbps` | `96 kbps` | On-demand HLS (`2s` MPEG-TS segments) — offered when source > `360p` |
 
 > **Graceful Degradation:** If `ffmpeg` / `ffprobe` are not installed on the host, Filger continues to work normally and streams videos using native HTTP Range Direct Play.
 
@@ -356,7 +356,7 @@ Configuration values are loaded in priority order: **CLI Flags > Environment Var
 | `FILGER_TRUSTED_PROXIES` | `127.0.0.1,::1,10.0.0.0/8` | Comma-separated trusted proxy IPs or CIDRs |
 | `FILGER_DATA_DIR` | `/var/lib/filger/data` | Persistent data & cache directory |
 | `FILGER_TRANSCODE_ENABLED` | `true` | Enable/disable FFmpeg HLS transcoding |
-| `FILGER_HWACCEL` | `auto` | Encoder selection: `auto`, `nvenc`, `qsv`, `amf`, or `none` |
+| `FILGER_HWACCEL` | `auto` | Encoder selection: `auto`, `nvenc`, `qsv`, `amf`, `vaapi`, `videotoolbox`, or `none` |
 | `FILGER_FFMPEG_PATH` | `/usr/bin/ffmpeg` | Explicit path to `ffmpeg` binary |
 | `FILGER_FFPROBE_PATH` | `/usr/bin/ffprobe` | Explicit path to `ffprobe` binary |
 
@@ -393,12 +393,12 @@ media:
   transcode_enabled: true
   ffmpeg_path: ""                # Empty = auto-detect from PATH
   ffprobe_path: ""               # Empty = auto-detect from PATH
-  hwaccel: "auto"                # auto | nvenc | qsv | amf | none
+  hwaccel: "auto"                # auto | nvenc | qsv | amf | vaapi | videotoolbox | none
   sidecar_subtitles: true
   trickplay_enabled: true
   max_concurrent_transcodes: 2
   transcode_cache_max_mb: 1024
-  transcode_idle_timeout_sec: 60
+  transcode_idle_timeout_sec: 30
 
 logging:
   level: "info"
@@ -449,7 +449,7 @@ Filger exposes a clean JSON + streaming REST API under `/api/v1`. All mutating a
 | **Health & Auth** | `GET /api/v1/health` · `GET /api/v1/auth/setup-status` · `POST /api/v1/auth/setup` · `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` · `POST /api/v1/auth/logout-all` · `GET /api/v1/auth/me` · `PUT /api/v1/auth/password` |
 | **Mounts & Filesystem** | `GET /api/v1/mounts` · `GET /api/v1/fs/list` · `GET /api/v1/fs/tree` · `GET /api/v1/fs/stat` · `GET /api/v1/fs/search` · `GET /api/v1/fs/raw` · `GET /api/v1/fs/thumb` · `GET/PUT /api/v1/fs/text` · `POST /api/v1/fs/{mkdir,touch,rename,copy,move,download-zip}` |
 | **Chunked Uploads** | `POST /api/v1/fs/upload` · `POST /api/v1/fs/upload/init` · `PATCH /api/v1/fs/upload/{id}` · `POST /api/v1/fs/upload/{id}/complete` · `DELETE /api/v1/fs/upload/{id}` |
-| **Adaptive Video** | `GET /api/v1/media/video/info` · `GET /api/v1/media/video/trickplay` · `GET /api/v1/media/video/trickplay/{key}/sprite.jpg` · `GET /api/v1/media/video/subtitles` · `GET /api/v1/media/video/hls/{quality}/index.m3u8` · `GET /api/v1/media/video/hls/{quality}/{seg}` |
+| **Adaptive Video** | `GET /api/v1/media/video/info` · `GET /api/v1/media/video/trickplay` · `GET /api/v1/media/video/trickplay/{key}/sprite.jpg` · `GET /api/v1/media/video/subtitles` · `GET /api/v1/media/video/hls/{quality}/index.m3u8` · `GET /api/v1/media/video/hls/{quality}/{seg}` · `POST /api/v1/media/video/stop` |
 | **Archives & Trash** | `POST /api/v1/archive/compress` · `POST /api/v1/archive/extract` · `GET/DELETE /api/v1/trash/` · `POST /api/v1/trash/{move,restore}` · `DELETE /api/v1/trash/{id}` |
 | **Shares & Jobs** | `GET/POST /api/v1/shares/` · `DELETE /api/v1/shares/{id}` · `GET /api/v1/jobs` · `GET /api/v1/events` *(SSE)* |
 | **Public Shares** | `GET /api/v1/public/shares/{token}/` · `POST .../unlock` · `GET .../{list,raw,thumb,zip}` · `GET .../video/{info,trickplay,subtitles,hls/...}` |

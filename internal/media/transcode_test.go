@@ -132,4 +132,27 @@ func TestFFmpegMultiResHLSAndTrickplay(t *testing.T) {
 	if st, err := os.Stat(tpSvc.SpriteFilePath(info.Key)); err != nil || st.Size() == 0 {
 		t.Fatalf("trickplay sprite missing on disk")
 	}
+
+	// Verify StopWorker immediately frees semaphore slot even when MaxConcurrentTranscodes=1.
+	eng1 := NewEngine(EngineConfig{
+		Enabled:                 true,
+		FFmpegPath:              ffmpegPath,
+		FFprobePath:             ffprobePath,
+		HWAccel:                 "none",
+		ProbeCacheDir:           filepath.Join(tmp, "probe1"),
+		HLSCacheDir:             filepath.Join(tmp, "hls1"),
+		MaxConcurrentTranscodes: 1,
+		CacheMaxMB:              256,
+		IdleTimeoutSec:          15,
+	})
+	defer eng1.Close()
+
+	eng1.Prewarm(videoPath, info, "720p", 0)
+	if _, err := eng1.GetSegment(ctx, videoPath, info, "720p", 0); err != nil {
+		t.Fatalf("GetSegment 720p failed: %v", err)
+	}
+	eng1.StopWorker(info.Key, "720p")
+	if _, err := eng1.GetSegment(ctx, videoPath, info, "360p", 0); err != nil {
+		t.Fatalf("GetSegment 360p after StopWorker failed: %v", err)
+	}
 }

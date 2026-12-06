@@ -166,6 +166,7 @@ func (s *Server) buildRouter() chi.Router {
 		r.Get("/video/subtitles", s.handlePublicShareSubtitle)
 		r.Get("/video/hls/{quality}/index.m3u8", s.handlePublicShareHLSPlaylist)
 		r.Get("/video/hls/{quality}/{seg}", s.handlePublicShareHLSSegment)
+		r.Post("/video/stop", s.handlePublicShareVideoStop)
 	})
 
 	// Authenticated API routes
@@ -204,6 +205,7 @@ func (s *Server) buildRouter() chi.Router {
 			r.Get("/subtitles", s.handleVideoSubtitle)
 			r.Get("/hls/{quality}/index.m3u8", s.handleVideoHLSPlaylist)
 			r.Get("/hls/{quality}/{seg}", s.handleVideoHLSSegment)
+			r.Post("/stop", s.handleVideoStop)
 		})
 
 		r.Route("/api/v1/archive", func(r chi.Router) {

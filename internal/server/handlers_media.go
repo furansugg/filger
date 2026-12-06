@@ -180,7 +180,18 @@ func (s *Server) handleVideoHLSPlaylist(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "FFmpeg transcoding unavailable on host")
 		return
 	}
-	_ = quality
+
+	// Cancel previous quality worker immediately on quality switch, then pre-warm target segment.
+	if prev := strings.TrimSpace(r.URL.Query().Get("prev")); prev != "" && prev != quality {
+		s.transcode.StopWorker(info.Key, prev)
+	}
+	startSeg := 0
+	if rawStart := strings.TrimSpace(r.URL.Query().Get("start")); rawStart != "" {
+		if sec, err := strconv.ParseFloat(rawStart, 64); err == nil && sec > 0 {
+			startSeg = int(sec) / media.HLSSegmentDurationSec
+		}
+	}
+	s.transcode.Prewarm(absPath, info, quality, startSeg)
 
 	qParams := url.Values{}
 	qParams.Set("mount", m.ID)
@@ -191,6 +202,24 @@ func (s *Server) handleVideoHLSPlaylist(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(playlist))
+}
+
+func (s *Server) handleVideoStop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Key     string `json:"key"`
+		Quality string `json:"quality"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key := strings.TrimSpace(body.Key)
+	if !isSafeCacheKey(key) {
+		writeError(w, http.StatusBadRequest, "invalid video key")
+		return
+	}
+	s.transcode.StopWorker(key, strings.TrimSpace(body.Quality))
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
 }
 
 func (s *Server) handleVideoHLSSegment(w http.ResponseWriter, r *http.Request) {
