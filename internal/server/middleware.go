@@ -30,7 +30,33 @@ type ctxKey int
 const (
 	ctxUserKey ctxKey = iota + 1
 	ctxSessionKey
+	ctxTokenKey
 )
+
+func isExtensionOrigin(origin string) bool {
+	origin = strings.TrimSpace(origin)
+	return strings.HasPrefix(origin, "chrome-extension://") ||
+		strings.HasPrefix(origin, "moz-extension://") ||
+		strings.HasPrefix(origin, "safari-web-extension://")
+}
+
+func (s *Server) extensionCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if strings.HasPrefix(r.URL.Path, "/api/") && isExtensionOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +69,24 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Support Personal API Tokens via Authorization: Bearer flg_...
+		if authHdr := strings.TrimSpace(r.Header.Get("Authorization")); len(authHdr) > 7 && strings.EqualFold(authHdr[:7], "Bearer ") {
+			rawToken := strings.TrimSpace(authHdr[7:])
+			user, tok, err := s.auth.ValidateAPIToken(r.Context(), rawToken)
+			if err != nil {
+				if errors.Is(err, auth.ErrUserDisabled) {
+					writeError(w, http.StatusForbidden, "user account is disabled")
+					return
+				}
+				writeError(w, http.StatusUnauthorized, "invalid API token")
+				return
+			}
+			ctx := context.WithValue(r.Context(), ctxUserKey, user)
+			ctx = context.WithValue(ctx, ctxTokenKey, tok)
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
 		cookie, err := r.Cookie(sessionCookieName)
 		if err != nil || strings.TrimSpace(cookie.Value) == "" {
 			writeError(w, http.StatusUnauthorized, "authentication required")
@@ -90,6 +134,11 @@ func currentUser(r *http.Request) *auth.User {
 func currentSession(r *http.Request) *auth.Session {
 	sess, _ := r.Context().Value(ctxSessionKey).(*auth.Session)
 	return sess
+}
+
+func currentAPIToken(r *http.Request) *auth.APIToken {
+	tok, _ := r.Context().Value(ctxTokenKey).(*auth.APIToken)
+	return tok
 }
 
 func (s *Server) isTrustedProxy(remoteAddr string) bool {

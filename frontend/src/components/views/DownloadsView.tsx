@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -24,6 +25,7 @@ import type { DownloadStatusInfo, DownloadTask, Mount, User } from '../../api/ty
 import { useExplorerStore } from '../../stores/explorerStore';
 import { useToastStore } from '../../stores/toastStore';
 import { formatBytes, formatDate, formatDuration } from '../../utils/format';
+import { ExtensionModal } from '../modals/ExtensionModal';
 
 interface DownloadsViewProps {
   user: User;
@@ -82,6 +84,7 @@ export function DownloadsView({
   const [installingYtdlp, setInstallingYtdlp] = useState(false);
   const [showInstallTip, setShowInstallTip] = useState(false);
   const [copiedTip, setCopiedTip] = useState(false);
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
 
   const writableMount = useMemo(() => {
     const writable = mounts.filter((m) => !m.readOnly && (m.permissions ? m.permissions.write : true));
@@ -234,6 +237,15 @@ export function DownloadsView({
                 Clear Finished
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setExtensionModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 hover:text-white text-xs font-semibold flex items-center gap-1.5"
+              title="Install Chrome / Edge / Brave / Firefox Media Grabber extension"
+            >
+              <Puzzle className="w-3.5 h-3.5" />
+              Browser Extension
+            </button>
             <button
               onClick={() => onOpenNewModal()}
               disabled={!writableMount}
@@ -621,6 +633,13 @@ export function DownloadsView({
           </div>
         )}
       </div>
+
+      <ExtensionModal
+        open={extensionModalOpen}
+        defaultMount={writableMount?.id || defaultMount}
+        defaultPath={defaultPath || '/'}
+        onClose={() => setExtensionModalOpen(false)}
+      />
     </div>
   );
 }

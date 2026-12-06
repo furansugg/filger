@@ -180,6 +180,7 @@ func (s *Server) buildRouter() chi.Router {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(s.securityHeaders)
+	r.Use(s.extensionCORS)
 
 	r.Get("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
@@ -197,6 +198,9 @@ func (s *Server) buildRouter() chi.Router {
 			r.Post("/logout-all", s.handleLogoutAll)
 			r.Get("/me", s.handleMe)
 			r.Put("/password", s.handleChangePassword)
+			r.Get("/tokens", s.handleListAPITokens)
+			r.Post("/tokens", s.handleCreateAPIToken)
+			r.Delete("/tokens/{id}", s.handleDeleteAPIToken)
 		})
 	})
 
@@ -281,6 +285,7 @@ func (s *Server) buildRouter() chi.Router {
 
 		r.Route("/api/v1/downloads", func(r chi.Router) {
 			r.Get("/status", s.handleDownloadsStatus)
+			r.Get("/extension.zip", s.handleDownloadsExtensionZip)
 			r.Post("/probe", s.handleDownloadsProbe)
 			r.Post("/install-ytdlp", s.handleDownloadsInstallYtdlp)
 			r.Get("/", s.handleDownloadsList)

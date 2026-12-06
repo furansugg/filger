@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Filger Media Grabber</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Filger" class="brand-icon" />
+        <div class="brand-text">
+          <div class="brand-title">Filger Grabber</div>
+          <div id="connStatus" class="conn-status offline">
+            <span class="dot"></span>
+            <span id="connStatusText">Not connected</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnOpenFilger" class="icon-btn" title="Open Filger Web UI">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            <polyline points="15 3 21 3 21 9"/>
+            <line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Firefox MV3 Optional Host Permission Banner -->
+    <div id="permBanner" class="banner hidden">
+      <div class="banner-text">Allow host access so Filger can detect video &amp; subtitle streams on tabs.</div>
+      <button id="btnGrantPerm" class="btn btn-primary btn-xs">Enable Sniffing</button>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="grabber">
+        Grabber <span id="tabGrabCount" class="pill-count hidden">0</span>
+      </button>
+      <button class="tab" data-tab="queue">
+        Queue <span id="tabQueueCount" class="pill-count hidden">0</span>
+      </button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <!-- Global Inline Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- TAB 1: GRABBER -->
+    <main id="view-grabber" class="view active">
+      <!-- Setup Prompt when disconnected -->
+      <div id="setupPrompt" class="setup-prompt hidden">
+        <div class="setup-title">Connect your Filger server</div>
+        <p class="setup-desc">
+          Open <strong>Filger &rarr; Downloads &rarr; Browser Extension</strong> to copy a Quick-Connect code or generate an API token.
+        </p>
+        <button id="btnGoSettings" class="btn btn-primary btn-sm">Open Connection Settings</button>
+      </div>
+
+      <!-- Destination Bar -->
+      <section id="destBar" class="dest-bar">
+        <div class="dest-row">
+          <select id="destMount" class="input select-mount" title="Destination Mount">
+            <option value="">Select mount...</option>
+          </select>
+          <div class="folder-wrap">
+            <input id="destDir" type="text" class="input input-dir" value="/" placeholder="/Movies" title="Destination Folder" />
+            <button id="btnBrowseDirs" class="icon-btn-sm" title="Browse subfolders">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="dirDropdown" class="dir-dropdown hidden"></div>
+
+        <div class="dest-opts">
+          <label class="mini-check" title="Send browser Cookie header with download request (useful for sites requiring login)">
+            <input id="optCookies" type="checkbox" />
+            <span>Send Cookies</span>
+          </label>
+          <label class="mini-check" title="Override saved filename before sending">
+            <input id="optCustomName" type="checkbox" />
+            <span>Custom Name</span>
+          </label>
+        </div>
+        <div id="customNameRow" class="custom-name-row hidden">
+          <input id="customFilename" type="text" class="input" placeholder="Optional filename (e.g. Episode 01.mp4)" />
+        </div>
+      </section>
+
+      <!-- Page Action Bar -->
+      <section class="page-actions">
+        <button id="btnSendPage" class="btn btn-ytdlp btn-sm flex-1" title="Send active tab URL to Filger using yt-dlp">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          <span id="btnSendPageText">Send Page (yt-dlp)</span>
+        </button>
+        <button id="btnRescan" class="btn btn-ghost btn-sm" title="Scan DOM & refresh captured media">Rescan</button>
+        <button id="btnClearTab" class="btn btn-ghost btn-sm" title="Clear captured items for this tab">Clear</button>
+      </section>
+
+      <!-- Scrollable Captured Media Area -->
+      <div class="scroll-area">
+        <div id="filgerSelfNotice" class="empty-box hidden">
+          <strong>Filger Tab Active</strong>
+          <span>Media sniffing is paused on your own Filger server tab.</span>
+        </div>
+
+        <!-- Videos & Streams -->
+        <div id="mediaSection" class="section hidden">
+          <div class="section-head">
+            <span>Videos &amp; Streams</span>
+            <span id="mediaCountLabel" class="muted">0</span>
+          </div>
+          <div id="mediaList" class="card-list"></div>
+        </div>
+
+        <!-- Subtitles -->
+        <div id="subSection" class="section hidden">
+          <div class="section-head">
+            <span>Subtitles (Auto-Pair)</span>
+            <button id="btnToggleAllSubs" class="link-btn" type="button">Toggle all</button>
+          </div>
+          <div id="subList" class="card-list"></div>
+        </div>
+
+        <!-- Empty State -->
+        <div id="emptyGrabber" class="empty-box hidden">
+          <strong>No media detected on this tab yet</strong>
+          <span>Start playing a video to capture HLS (.m3u8), DASH (.mpd), MP4/MKV, and .ass/.vtt/.srt subtitles — or click <b>Send Page (yt-dlp)</b> above.</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 2: QUEUE -->
+    <main id="view-queue" class="view">
+      <div class="queue-toolbar">
+        <span id="queueSummary" class="muted">Loading queue...</span>
+        <button id="btnRefreshQueue" class="btn btn-ghost btn-xs">Refresh</button>
+      </div>
+      <div id="queueList" class="scroll-area card-list"></div>
+    </main>
+
+    <!-- TAB 3: SETTINGS -->
+    <main id="view-settings" class="view">
+      <div class="scroll-area settings-body">
+        <div class="field-group highlight-box">
+          <label class="label" for="quickConnect">Quick-Connect Code (1-Click Setup)</label>
+          <div class="inline-row">
+            <input id="quickConnect" type="text" class="input" placeholder="Paste filger-connect:... from Filger Web UI" />
+            <button id="btnApplyQuick" class="btn btn-primary btn-sm" type="button">Apply</button>
+          </div>
+          <div class="hint">In Filger Web UI, open <b>Downloads &rarr; Browser Extension</b> and click <b>Copy Quick-Connect</b>.</div>
+        </div>
+
+        <div class="field-group">
+          <label class="label" for="cfgServerUrl">Filger Server URL</label>
+          <input id="cfgServerUrl" type="url" class="input" placeholder="https://files.example.com or http://127.0.0.1:8080" />
+        </div>
+
+        <div class="field-group">
+          <label class="label" for="cfgApiToken">Personal API Token</label>
+          <div class="inline-row">
+            <input id="cfgApiToken" type="password" class="input" placeholder="flg_..." autocomplete="off" />
+            <button id="btnToggleToken" class="btn btn-ghost btn-sm" type="button">Show</button>
+          </div>
+        </div>
+
+        <div class="inline-row">
+          <button id="btnTestSave" class="btn btn-primary flex-1" type="button">Test &amp; Save Connection</button>
+        </div>
+
+        <div id="engineStatusBox" class="status-box hidden"></div>
+
+        <div class="divider"></div>
+
+        <div class="field-group">
+          <label class="label" for="cfgDefaultMount">Default Mount</label>
+          <select id="cfgDefaultMount" class="input">
+            <option value="">Auto (first writable mount)</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label class="label" for="cfgDefaultDir">Default Folder</label>
+          <input id="cfgDefaultDir" type="text" class="input" placeholder="/" value="/" />
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="toggle-list">
+          <label class="toggle-item">
+            <input id="cfgFloatingBtn" type="checkbox" />
+            <div>
+              <div class="toggle-title">Floating Grabber button on videos</div>
+              <div class="toggle-sub">Show compact "Filger" pill when hovering video players (IDM-style)</div>
+            </div>
+          </label>
+          <label class="toggle-item">
+            <input id="cfgAutoPairSubs" type="checkbox" />
+            <div>
+              <div class="toggle-title">Auto-pair detected subtitles (.ass/.vtt/.srt)</div>
+              <div class="toggle-sub">Automatically attach tab subtitles when sending a video to Filger</div>
+            </div>
+          </label>
+          <label class="toggle-item">
+            <input id="cfgIncludeCookies" type="checkbox" />
+            <div>
+              <div class="toggle-title">Include browser Cookie header by default</div>
+              <div class="toggle-sub">Enable only if your target sites require authenticated cookies</div>
+            </div>
+          </label>
+          <label class="toggle-item">
+            <input id="cfgFilterSegments" type="checkbox" />
+            <div>
+              <div class="toggle-title">Hide HLS/DASH segment chunks (.ts, .m4s)</div>
+              <div class="toggle-sub">Keeps the list clean with playable manifests and full videos only</div>
+            </div>
+          </label>
+        </div>
+
+        <button id="btnSavePrefs" class="btn btn-ghost full-width" type="button">Save Preferences</button>
+      </div>
+    </main>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import type {
+  APIToken,
   ArchiveInfo,
   AuditEntry,
   BackgroundJob,
@@ -97,6 +98,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  listApiTokens: () => apiFetch<{ tokens: APIToken[] }>('/api/v1/auth/tokens'),
+  createApiToken: (name: string) =>
+    apiFetch<{ token: APIToken; secret: string }>('/api/v1/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  revokeApiToken: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/auth/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  extensionZipUrl: (browser: 'chromium' | 'firefox') =>
+    `/api/v1/downloads/extension.zip?browser=${encodeURIComponent(browser)}`,
 
   // Mounts & FS
   listMounts: () => apiFetch<{ mounts: Mount[] }>('/api/v1/mounts'),

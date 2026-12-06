@@ -8,6 +8,15 @@ export interface User {
   updatedAt: string;
 }
 
+export interface APIToken {
+  id: string;
+  userId: string;
+  name: string;
+  prefix: string;
+  lastUsedAt: string;
+  createdAt: string;
+}
+
 export interface PermissionSet {
   read: boolean;
   write: boolean;

@@ -2,11 +2,13 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/filger/filger/extension"
 	"github.com/filger/filger/internal/audit"
 	"github.com/filger/filger/internal/downloader"
 )
@@ -277,4 +279,19 @@ func (s *Server) handleDownloadsClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": n})
+}
+
+func (s *Server) handleDownloadsExtensionZip(w http.ResponseWriter, r *http.Request) {
+	browser := r.URL.Query().Get("browser")
+	filename, data, err := extension.BuildZip(browser)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to package browser extension: "+err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
