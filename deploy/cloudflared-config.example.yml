@@ -1,0 +1,14 @@
+# Cloudflare Tunnel (cloudflared) configuration for Filger
+# Zero router port forwarding, works behind CGNAT, automatic HTTPS & DDoS protection.
+# Note: Filger's 16 MB chunked upload automatically bypasses Cloudflare's 100 MB body limit!
+
+tunnel: YOUR-TUNNEL-UUID-HERE
+credentials-file: C:\Users\YOUR_USER\.cloudflared\YOUR-TUNNEL-UUID-HERE.json
+
+ingress:
+  - hostname: files.yourdomain.com
+    service: http://127.0.0.1:8080
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 30s
+  - service: http_status:404

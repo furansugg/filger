@@ -1,0 +1,17 @@
+{
+  "name": "Filger — Web OS File Manager",
+  "short_name": "Filger",
+  "description": "Self-hosted, sandboxed, internet-accessible OS file manager with adaptive HLS video streaming.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1017",
+  "theme_color": "#0D1017",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

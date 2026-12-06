@@ -1,0 +1,829 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  Check,
+  Maximize,
+  Minimize,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Settings,
+  Subtitles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { api } from '../../api/client';
+import type { QualityOption, TrickplayMeta, VideoInfo } from '../../api/types';
+import { formatBitrate, formatDuration } from '../../utils/format';
+
+interface VideoPlayerProps {
+  mountId?: string;
+  filePath: string;
+  fileName: string;
+  publicShareToken?: string;
+}
+
+function detectSmartMobileQuality(qualities: QualityOption[]): string {
+  const conn = (navigator as unknown as { connection?: { effectiveType?: string; downlink?: number } }).connection;
+  const isMobile = window.innerWidth < 768;
+  const slow = conn?.effectiveType === '2g' || conn?.effectiveType === '3g' || (conn?.downlink && conn.downlink < 4);
+  if (slow && qualities.some((q) => q.id === '360p')) return '360p';
+  if ((isMobile || (conn?.downlink && conn.downlink < 10)) && qualities.some((q) => q.id === '480p')) return '480p';
+  return qualities[0]?.id || 'original';
+}
+
+export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: VideoPlayerProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
+
+  const [info, setInfo] = useState<VideoInfo | null>(null);
+  const [trickplay, setTrickplay] = useState<TrickplayMeta | null>(null);
+  const [rawUrl, setRawUrl] = useState('');
+  const [loadingInfo, setLoadingInfo] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const [selectedQuality, setSelectedQuality] = useState<string>('original');
+  const [smartAuto, setSmartAuto] = useState<boolean>(true);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+
+  const [activeSubId, setActiveSubId] = useState<string>('off');
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
+
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [switchingQuality, setSwitchingQuality] = useState(false);
+
+  // Hover / Touch Scrubber Preview State
+  const [hoverState, setHoverState] = useState<{
+    time: number;
+    percent: number;
+    px: number;
+    trackWidth: number;
+  } | null>(null);
+
+  // Load video metadata, quality ladder, subtitles & trickplay
+  useEffect(() => {
+    let active = true;
+    setLoadingInfo(true);
+    setErrorMsg('');
+
+    const fetcher = publicShareToken
+      ? api.publicShareVideoInfo(publicShareToken, filePath)
+      : api.videoInfo(mountId || '', filePath);
+
+    fetcher
+      .then((res) => {
+        if (!active) return;
+        setInfo(res.video);
+        setTrickplay(res.trickplay);
+        setRawUrl(res.rawUrl);
+        setDuration(res.video.duration || 0);
+
+        const initialQ = smartAuto ? detectSmartMobileQuality(res.video.qualities) : res.video.qualities[0]?.id || 'original';
+        setSelectedQuality(initialQ);
+
+        if (res.video.subtitles.length > 0) {
+          setActiveSubId(res.video.subtitles[0].id);
+        } else {
+          setActiveSubId('off');
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to inspect video');
+      })
+      .finally(() => {
+        if (active) setLoadingInfo(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mountId, filePath, publicShareToken]);
+
+  // Poll trickplay sprite readiness if still generating in background
+  useEffect(() => {
+    if (!trickplay || trickplay.ready || !trickplay.generating) return;
+    let alive = true;
+    const timer = setInterval(async () => {
+      try {
+        const res = publicShareToken
+          ? await api.publicShareTrickplay(publicShareToken, filePath)
+          : await api.videoTrickplay(mountId || '', filePath);
+        if (alive && res.trickplay.ready) {
+          setTrickplay(res.trickplay);
+          clearInterval(timer);
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 2000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [trickplay, mountId, filePath, publicShareToken]);
+
+  const activeQualityObj = useMemo(
+    () => info?.qualities.find((q) => q.id === selectedQuality) || info?.qualities[0] || null,
+    [info, selectedQuality],
+  );
+
+  // Attach media source (Direct Play or hls.js) while preserving playback timestamp!
+  const attachSource = useCallback(
+    (qualityOpt: QualityOption, resumeTime: number, shouldPlay: boolean) => {
+      const video = videoRef.current;
+      if (!video) return;
+
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+
+      const restorePosition = () => {
+        if (resumeTime > 0.5) {
+          try {
+            video.currentTime = resumeTime;
+          } catch {
+            // ignore
+          }
+        }
+        video.playbackRate = speed;
+        setSwitchingQuality(false);
+        if (shouldPlay) {
+          video.play().catch(() => {});
+        }
+      };
+
+      if (qualityOpt.mode === 'direct') {
+        video.src = qualityOpt.playlistUrl || rawUrl;
+        video.load();
+        video.addEventListener('loadedmetadata', restorePosition, { once: true });
+        return;
+      }
+
+      // HLS stream via hls.js (or native Safari HLS)
+      if (Hls.isSupported()) {
+        const hls = new Hls({
+          startPosition: resumeTime > 0.5 ? resumeTime : 0,
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: 20,
+          xhrSetup: (xhr) => {
+            xhr.withCredentials = true;
+          },
+        });
+        hlsRef.current = hls;
+        hls.loadSource(qualityOpt.playlistUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          restorePosition();
+        });
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (data.fatal) {
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              hls.startLoad();
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              hls.recoverMediaError();
+            } else {
+              setSwitchingQuality(false);
+              setErrorMsg('Stream playback error; try switching quality or Original.');
+            }
+          }
+        });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = qualityOpt.playlistUrl;
+        video.addEventListener('loadedmetadata', restorePosition, { once: true });
+      } else {
+        // Fallback to raw direct stream
+        video.src = rawUrl;
+        video.addEventListener('loadedmetadata', restorePosition, { once: true });
+      }
+    },
+    [rawUrl, speed],
+  );
+
+  // Initial attachment once video metadata resolves
+  const initializedForKey = useRef('');
+  useEffect(() => {
+    if (!info || !activeQualityObj) return;
+    if (initializedForKey.current === info.key) return;
+    initializedForKey.current = info.key;
+    attachSource(activeQualityObj, 0, true);
+  }, [info, activeQualityObj, attachSource]);
+
+  useEffect(() => {
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, []);
+
+  // Switch quality preserving exact currentTime
+  const handleSelectQuality = (opt: QualityOption) => {
+    if (opt.id === selectedQuality) {
+      setQualityMenuOpen(false);
+      return;
+    }
+    const video = videoRef.current;
+    const savedTime = video ? video.currentTime : currentTime;
+    const wasPlaying = video ? !video.paused : playing;
+    setSwitchingQuality(true);
+    setSelectedQuality(opt.id);
+    setQualityMenuOpen(false);
+    attachSource(opt, savedTime, wasPlaying);
+  };
+
+  // Sync subtitle <track> mode
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const tracks = video.textTracks;
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      const match = info?.subtitles[i];
+      tr.mode = match && match.id === activeSubId ? 'showing' : 'hidden';
+    }
+  }, [activeSubId, info]);
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) v.play().catch(() => {});
+    else v.pause();
+  }, []);
+
+  const seekBy = useCallback((delta: number) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const maxDur = duration || v.duration || 0;
+    v.currentTime = Math.max(0, Math.min(maxDur, v.currentTime + delta));
+  }, [duration]);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      switch (e.key) {
+        case ' ':
+          e.preventDefault();
+          togglePlay();
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          seekBy(-5);
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          seekBy(5);
+          break;
+        case 'f':
+        case 'F':
+          e.preventDefault();
+          toggleFullscreen();
+          break;
+        case 'm':
+        case 'M':
+          e.preventDefault();
+          if (videoRef.current) {
+            videoRef.current.muted = !videoRef.current.muted;
+            setMuted(videoRef.current.muted);
+          }
+          break;
+        case 'q':
+        case 'Q':
+          e.preventDefault();
+          setQualityMenuOpen((v) => !v);
+          break;
+        case 'c':
+        case 'C':
+          if (info?.subtitles.length) {
+            e.preventDefault();
+            setActiveSubId((cur) => (cur === 'off' ? info.subtitles[0].id : 'off'));
+          }
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [togglePlay, seekBy, toggleFullscreen, info]);
+
+  // Scrubber hover / touch calculation
+  const computeScrubFromClientX = (clientX: number) => {
+    const el = scrubberRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const px = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const percent = rect.width > 0 ? px / rect.width : 0;
+    const totalDur = duration || videoRef.current?.duration || 0;
+    return {
+      time: percent * totalDur,
+      percent,
+      px,
+      trackWidth: rect.width,
+    };
+  };
+
+  const handleScrubSeek = (clientX: number) => {
+    const calc = computeScrubFromClientX(clientX);
+    if (!calc || !videoRef.current) return;
+    videoRef.current.currentTime = calc.time;
+    setCurrentTime(calc.time);
+  };
+
+  // Compute CSS sprite offset for 16:9 hover thumbnail box
+  const spriteStyle = useMemo(() => {
+    if (!hoverState || !trickplay?.ready || !trickplay.spriteUrl) return null;
+    const idx = Math.max(
+      0,
+      Math.min(
+        trickplay.frameCount - 1,
+        Math.floor(hoverState.time / Math.max(0.5, trickplay.intervalSec)),
+      ),
+    );
+    const col = idx % trickplay.cols;
+    const row = Math.floor(idx / trickplay.cols);
+    const displayW = 200;
+    const displayH = 112;
+    const scaleX = displayW / trickplay.tileWidth;
+    const scaleY = displayH / trickplay.tileHeight;
+    return {
+      width: `${displayW}px`,
+      height: `${displayH}px`,
+      backgroundImage: `url(${trickplay.spriteUrl})`,
+      backgroundSize: `${trickplay.cols * trickplay.tileWidth * scaleX}px ${trickplay.rows * trickplay.tileHeight * scaleY}px`,
+      backgroundPosition: `-${col * displayW}px -${row * displayH}px`,
+    };
+  }, [hoverState, trickplay]);
+
+  const effectiveDuration = duration || videoRef.current?.duration || 0;
+  const playedPct = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
+  const bufferedPct = effectiveDuration > 0 ? Math.min(100, (bufferedEnd / effectiveDuration) * 100) : 0;
+
+  const badgeText = useMemo(() => {
+    if (!activeQualityObj) return 'Loading...';
+    if (activeQualityObj.mode === 'direct') return `Direct Play • ${activeQualityObj.height || ''}p`.replace(' • p', '');
+    if (activeQualityObj.mode === 'remux') return `Smart Remux • ${activeQualityObj.height}p • 0% Video CPU`;
+    const enc = info?.activeEncoder && info.activeEncoder !== 'libx264' ? ` • ${info.activeEncoder.toUpperCase()}` : '';
+    return `HLS Transcode • ${activeQualityObj.id}${enc}`;
+  }, [activeQualityObj, info]);
+
+  return (
+    <div ref={containerRef} className="flex flex-col w-full h-full bg-[#07090F] text-white select-none">
+      {/* Top Status Strip inside Player */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#111520] border-b border-[#232B3E] text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-semibold truncate text-slate-100">{fileName}</span>
+          {info && info.width > 0 && (
+            <span className="hidden sm:inline font-mono-code text-[11px] text-slate-400">
+              {info.width}×{info.height} ({info.videoCodec.toUpperCase()})
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/40 text-purple-200 text-[11px] font-semibold">
+            <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
+            {badgeText}
+          </span>
+          {info && info.subtitles.length > 0 && (
+            <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-code text-[10px] font-bold">
+              CC ({info.subtitles.length})
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Video Stage */}
+      <div className="relative flex-1 bg-black flex items-center justify-center min-h-[240px] overflow-hidden">
+        <video
+          ref={videoRef}
+          onClick={togglePlay}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget;
+            setCurrentTime(v.currentTime);
+            if (v.buffered.length > 0) {
+              setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+            }
+          }}
+          onDurationChange={(e) => {
+            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+              setDuration(e.currentTarget.duration);
+            }
+          }}
+          playsInline
+          crossOrigin="use-credentials"
+          className="w-full h-full max-h-[65vh] object-contain cursor-pointer"
+        >
+          {info?.subtitles.map((sub) => (
+            <track
+              key={sub.id}
+              kind="subtitles"
+              label={sub.label}
+              srcLang={sub.lang}
+              src={
+                publicShareToken
+                  ? api.publicShareSubtitleUrl(publicShareToken, sub.relPath)
+                  : api.videoSubtitleUrl(mountId || '', sub.relPath)
+              }
+              default={sub.id === activeSubId}
+            />
+          ))}
+        </video>
+
+        {(loadingInfo || switchingQuality) && (
+          <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            <span className="text-xs font-semibold text-slate-200">
+              {switchingQuality ? `Switching to ${selectedQuality}...` : 'Analyzing video stream...'}
+            </span>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="absolute inset-x-6 top-6 rounded-xl bg-rose-950/90 border border-rose-500/50 px-4 py-3 text-xs text-rose-200 text-center">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Desktop Quality Selector Popover (anchored bottom-right over video stage) */}
+        {qualityMenuOpen && info && (
+          <div className="hidden md:block absolute right-5 bottom-4 z-30 w-72 rounded-2xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2.5 shadow-2xl">
+            <div className="flex items-center justify-between px-2 pb-2 mb-1 border-b border-[#232B3E]">
+              <span className="text-xs font-bold text-white">Video Quality</span>
+              <span className="font-mono-code text-[10px] text-slate-400">
+                Source: {info.height ? `${info.height}p` : 'Original'}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {info.qualities.map((q) => {
+                const active = q.id === selectedQuality;
+                return (
+                  <button
+                    key={q.id}
+                    onClick={() => handleSelectQuality(q)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                      active
+                        ? 'bg-[#1A2D4D] border border-blue-500 text-white font-bold'
+                        : 'hover:bg-[#1E2538] text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Check className={`w-3.5 h-3.5 text-blue-400 ${active ? 'opacity-100' : 'opacity-0'}`} />
+                      {q.label}
+                    </span>
+                    <span className="font-mono-code text-[10px] text-slate-400">
+                      {formatBitrate(q.bitrateKbps)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {!info.transcodeAvailable && (
+              <p className="px-2 pt-2 text-[10px] text-amber-300/90">
+                Install FFmpeg on host to enable 720p / 480p / 360p downscaling.
+              </p>
+            )}
+            <div className="mt-2 pt-2 border-t border-[#232B3E] flex items-center justify-between px-2">
+              <span className="text-[11px] font-semibold text-slate-300">Smart Auto Quality (Mobile)</span>
+              <button
+                onClick={() => setSmartAuto((v) => !v)}
+                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                  smartAuto ? 'bg-blue-600 justify-end' : 'bg-slate-700 justify-start'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white" />
+              </button>
+            </div>
+            <div className="px-2 pt-1.5 font-mono-code text-[10px] text-slate-500">
+              Position {formatDuration(currentTime)} preserved on switch
+            </div>
+          </div>
+        )}
+
+        {/* Subtitle Picker Popover */}
+        {subMenuOpen && info && (
+          <div className="absolute right-32 bottom-4 z-30 w-56 rounded-xl border border-[#334155] bg-[#131826]/95 p-2 shadow-2xl">
+            <div className="px-2 pb-1.5 mb-1 border-b border-[#232B3E] text-xs font-bold text-white">
+              Subtitles (Sidecar .srt / .vtt)
+            </div>
+            <button
+              onClick={() => {
+                setActiveSubId('off');
+                setSubMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
+                activeSubId === 'off' ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+              }`}
+            >
+              <span>Off</span>
+              {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-blue-400" />}
+            </button>
+            {info.subtitles.map((sub) => (
+              <button
+                key={sub.id}
+                onClick={() => {
+                  setActiveSubId(sub.id);
+                  setSubMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
+                  activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                }`}
+              >
+                <span className="truncate">{sub.label}</span>
+                {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Controls Deck + Timeline Scrubber with 16:9 Hover Thumbnail Preview Box */}
+      <div className="bg-[#131722] border-t border-[#232B3E] px-4 py-3 space-y-2.5">
+        {/* Custom Timeline Scrubber */}
+        <div
+          ref={scrubberRef}
+          onMouseMove={(e) => setHoverState(computeScrubFromClientX(e.clientX))}
+          onMouseLeave={() => setHoverState(null)}
+          onClick={(e) => handleScrubSeek(e.clientX)}
+          onTouchStart={(e) => {
+            if (e.touches[0]) {
+              setHoverState(computeScrubFromClientX(e.touches[0].clientX));
+            }
+          }}
+          onTouchMove={(e) => {
+            if (e.touches[0]) {
+              setHoverState(computeScrubFromClientX(e.touches[0].clientX));
+            }
+          }}
+          onTouchEnd={(e) => {
+            if (hoverState && videoRef.current) {
+              videoRef.current.currentTime = hoverState.time;
+              setCurrentTime(hoverState.time);
+            }
+            setHoverState(null);
+          }}
+          className="relative h-6 flex items-center cursor-pointer group"
+        >
+          {/* Floating 16:9 Hover Thumbnail Preview Box right above Slider */}
+          {hoverState && (
+            <div
+              style={{
+                left: `${Math.max(
+                  104,
+                  Math.min(hoverState.trackWidth - 104, hoverState.px),
+                )}px`,
+              }}
+              className="absolute bottom-8 -translate-x-1/2 z-40 pointer-events-none flex flex-col items-center"
+            >
+              <div className="rounded-xl border border-blue-500/80 bg-[#131722]/95 p-1.5 shadow-2xl">
+                {spriteStyle ? (
+                  <div className="rounded-lg overflow-hidden bg-black" style={spriteStyle} />
+                ) : (
+                  <div className="w-40 h-22 rounded-lg bg-[#0D1017] flex flex-col items-center justify-center text-[10px] text-slate-400 px-2 text-center">
+                    <span className="font-mono-code font-bold text-white text-xs">
+                      {formatDuration(hoverState.time)}
+                    </span>
+                    <span className="mt-1">
+                      {trickplay?.generating ? 'Building frame preview...' : 'Click to seek'}
+                    </span>
+                  </div>
+                )}
+                {spriteStyle && (
+                  <div className="flex items-center justify-between px-1.5 pt-1">
+                    <span className="font-mono-code text-xs font-bold text-white">
+                      {formatDuration(hoverState.time)}
+                    </span>
+                    <span className="text-[10px] font-semibold text-blue-300">Click to seek</span>
+                  </div>
+                )}
+              </div>
+              {/* Downward pointer caret */}
+              <div className="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-t-[6px] border-t-blue-500" />
+            </div>
+          )}
+
+          {/* Track Bar */}
+          <div className="relative w-full h-1.5 group-hover:h-2 rounded-full bg-[#232B3E] transition-all overflow-visible">
+            {/* Buffered */}
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-blue-500/25"
+              style={{ width: `${bufferedPct}%` }}
+            />
+            {/* Hover highlight range */}
+            {hoverState && (
+              <div
+                className="absolute inset-y-0 left-0 rounded-full bg-white/20"
+                style={{ width: `${hoverState.percent * 100}%` }}
+              />
+            )}
+            {/* Played gradient */}
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-blue-500 to-purple-500"
+              style={{ width: `${playedPct}%` }}
+            />
+            {/* Hover tick */}
+            {hoverState && (
+              <div
+                className="absolute top-1/2 -translate-y-1/2 w-0.5 h-3.5 bg-white rounded-full shadow"
+                style={{ left: `${hoverState.percent * 100}%` }}
+              />
+            )}
+            {/* Playhead knob */}
+            <div
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-500 shadow"
+              style={{ left: `${playedPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Transport & Quality Controls Row */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={togglePlay}
+              className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center text-white transition-colors"
+              aria-label={playing ? 'Pause' : 'Play'}
+            >
+              {playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
+            </button>
+            <button
+              onClick={() => seekBy(-10)}
+              className="px-2 py-1.5 rounded-lg bg-[#181E2C] border border-[#232B3E] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200 flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" /> 10s
+            </button>
+            <button
+              onClick={() => seekBy(10)}
+              className="px-2 py-1.5 rounded-lg bg-[#181E2C] border border-[#232B3E] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200 flex items-center gap-1"
+            >
+              10s <RotateCw className="w-3 h-3" />
+            </button>
+
+            <div className="hidden sm:flex items-center gap-1.5 ml-1">
+              <button
+                onClick={() => {
+                  if (!videoRef.current) return;
+                  videoRef.current.muted = !muted;
+                  setMuted(!muted);
+                }}
+                className="p-1.5 text-slate-300 hover:text-white"
+              >
+                {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setVolume(val);
+                  setMuted(val === 0);
+                  if (videoRef.current) {
+                    videoRef.current.volume = val;
+                    videoRef.current.muted = val === 0;
+                  }
+                }}
+                className="w-16 accent-blue-500 cursor-pointer"
+              />
+            </div>
+
+            <span className="font-mono-code text-xs text-slate-200 ml-1">
+              {formatDuration(currentTime)} <span className="text-slate-500">/</span> {formatDuration(effectiveDuration)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {info && info.subtitles.length > 0 && (
+              <button
+                onClick={() => {
+                  setSubMenuOpen((v) => !v);
+                  setQualityMenuOpen(false);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
+                  activeSubId !== 'off'
+                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                    : 'bg-[#181E2C] border-[#2E3952] text-slate-300'
+                }`}
+              >
+                <Subtitles className="w-3.5 h-3.5" />
+                CC
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                const speeds = [0.5, 1, 1.25, 1.5, 2];
+                const next = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
+                setSpeed(next);
+                if (videoRef.current) videoRef.current.playbackRate = next;
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200"
+            >
+              {speed}x
+            </button>
+
+            <button
+              onClick={() => {
+                setQualityMenuOpen((v) => !v);
+                setSubMenuOpen(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                qualityMenuOpen
+                  ? 'bg-[#1A2D4D] border-blue-500 text-white'
+                  : 'bg-[#181E2C] border-[#2E3952] hover:border-blue-500/60 text-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5 text-blue-400" />
+              {selectedQuality === 'original'
+                ? info?.height
+                  ? `${info.height}p`
+                  : 'Original'
+                : selectedQuality}
+            </button>
+
+            <button
+              onClick={() => {
+                const v = videoRef.current as HTMLVideoElement & { requestPictureInPicture?: () => Promise<void> };
+                v?.requestPictureInPicture?.().catch(() => {});
+              }}
+              title="Picture-in-Picture"
+              className="hidden sm:flex p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-200"
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={toggleFullscreen}
+              title="Fullscreen (F)"
+              className="p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-200"
+            >
+              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Quality Bottom Sheet */}
+      {qualityMenuOpen && info && (
+        <div className="md:hidden bg-[#0F131C] border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto">
+          <div className="flex items-center justify-between text-xs pb-1">
+            <span className="font-bold text-white">Stream Quality (Mobile)</span>
+            <span className="font-mono-code text-[10px] text-slate-400">Source: {info.height}p</span>
+          </div>
+          {info.qualities.map((q) => {
+            const active = q.id === selectedQuality;
+            return (
+              <button
+                key={q.id}
+                onClick={() => handleSelectQuality(q)}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs ${
+                  active
+                    ? 'bg-[#1A2D4D] border-blue-500 text-white font-bold'
+                    : 'bg-[#131722] border-[#232B3E] text-slate-200'
+                }`}
+              >
+                <span>
+                  {active ? '✓ ' : ''}
+                  {q.label}
+                </span>
+                <span className="font-mono-code text-[10px] text-slate-400">{formatBitrate(q.bitrateKbps)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,237 @@
+export interface User {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PermissionSet {
+  read: boolean;
+  write: boolean;
+  delete: boolean;
+  share: boolean;
+  extract: boolean;
+}
+
+export interface DiskStats {
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  usedPct: number;
+}
+
+export interface Mount {
+  id: string;
+  name: string;
+  rootPath: string;
+  readOnly: boolean;
+  followSymlinks: boolean;
+  createdAt: string;
+  disk: DiskStats;
+  permissions?: PermissionSet;
+}
+
+export type FileCategory =
+  | 'folder'
+  | 'video'
+  | 'image'
+  | 'audio'
+  | 'pdf'
+  | 'code'
+  | 'archive'
+  | 'subtitle'
+  | 'text'
+  | 'other';
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modTime: string;
+  mimeType: string;
+  category: FileCategory;
+  ext: string;
+  isHidden: boolean;
+  isSymlink: boolean;
+  hasSubtitle?: boolean;
+  itemCount?: number;
+}
+
+export interface TreeNode {
+  name: string;
+  path: string;
+  hasChildren: boolean;
+}
+
+export interface TextFileContent {
+  path: string;
+  name: string;
+  content: string;
+  size: number;
+  modTime: string;
+  etag: string;
+  language: string;
+}
+
+export interface SearchResult {
+  mountId: string;
+  mountName: string;
+  entry: FileEntry;
+}
+
+export interface QualityOption {
+  id: string;
+  label: string;
+  mode: 'direct' | 'remux' | 'transcode';
+  height: number;
+  bitrateKbps: number;
+  playlistUrl: string;
+}
+
+export interface SubtitleTrack {
+  id: string;
+  label: string;
+  lang: string;
+  fileName: string;
+  relPath: string;
+  format: string;
+}
+
+export interface VideoInfo {
+  key: string;
+  width: number;
+  height: number;
+  duration: number;
+  videoCodec: string;
+  audioCodec: string;
+  container: string;
+  bitrateKbps: number;
+  directPlayable: boolean;
+  remuxable: boolean;
+  transcodeAvailable: boolean;
+  activeEncoder: string;
+  segmentDurationSec: number;
+  qualities: QualityOption[];
+  subtitles: SubtitleTrack[];
+  trickplayAvailable: boolean;
+}
+
+export interface TrickplayMeta {
+  ready: boolean;
+  generating: boolean;
+  available: boolean;
+  key: string;
+  intervalSec: number;
+  frameCount: number;
+  tileWidth: number;
+  tileHeight: number;
+  cols: number;
+  rows: number;
+  spriteUrl?: string;
+}
+
+export interface TrashItem {
+  id: string;
+  mountId: string;
+  mountName?: string;
+  originalRelPath: string;
+  originalName: string;
+  isDir: boolean;
+  size: number;
+  deletedBy: string;
+  deletedByName?: string;
+  deletedAt: string;
+}
+
+export interface ShareLink {
+  id: string;
+  token: string;
+  mountId: string;
+  mountName?: string;
+  relPath: string;
+  isDir: boolean;
+  label: string;
+  createdBy: string;
+  createdByName?: string;
+  hasPassword: boolean;
+  expiresAt: string;
+  maxDownloads: number;
+  downloadCount: number;
+  revokedAt: string;
+  lastAccessedAt: string;
+  createdAt: string;
+}
+
+export interface BackgroundJob {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  message?: string;
+  resultPath?: string;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PermissionRule {
+  id: string;
+  userId: string;
+  username?: string;
+  userRole?: string;
+  mountId: string;
+  mountName?: string;
+  subpath: string;
+  canRead: boolean;
+  canWrite: boolean;
+  canDelete: boolean;
+  canShare: boolean;
+  canExtract: boolean;
+  createdAt: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  userId: string;
+  username: string;
+  ipAddress: string;
+  action: string;
+  mountId: string;
+  targetPath: string;
+  status: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface NetworkInfo {
+  os: string;
+  arch: string;
+  bindAddress: string;
+  localhostSafe: boolean;
+  httpsDetected: boolean;
+  detectedUrl: string;
+  trustedProxies: string[];
+  maxUploadChunkMb: number;
+  tailscaleInstalled: boolean;
+  tailscaleDns: string;
+  cloudflaredInstalled: boolean;
+  media: {
+    ffmpegReady: boolean;
+    ffmpegVersion: string;
+    activeEncoder: string;
+    trickplayEnabled: boolean;
+    sidecarSubtitles: boolean;
+  };
+  commands: {
+    tailscaleServe: string;
+    tailscaleFunnel: string;
+    cloudflared: string;
+  };
+  checklist: { id: string; label: string; passed: boolean }[];
+}

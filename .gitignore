@@ -1,0 +1,22 @@
+# Runtime & build artifacts
+/data/
+/dist/
+/sandbox-demo/
+/web/dist/*
+!/web/dist/.gitkeep
+*.exe
+*.db
+*.db-wal
+*.db-shm
+filger.yaml
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
