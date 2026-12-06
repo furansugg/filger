@@ -21,6 +21,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <div id="headerEnginePills" class="header-engine-pills hidden">
+          <span id="pillYtdlp" class="eng-pill eng-ytdlp hidden">yt-dlp</span>
+          <span id="pillFfmpeg" class="eng-pill eng-ffmpeg hidden">FFmpeg</span>
+        </div>
         <button id="btnOpenFilger" class="icon-btn" title="Open Filger Web UI">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
@@ -99,20 +103,34 @@
         </div>
       </section>
 
-      <!-- Page Action Bar -->
-      <section class="page-actions">
-        <button id="btnSendPage" class="btn btn-ytdlp btn-sm flex-1" title="Send active tab URL to Filger using yt-dlp">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="5 3 19 12 5 21 5 3"/>
-          </svg>
-          <span id="btnSendPageText">Send Page (yt-dlp)</span>
-        </button>
-        <button id="btnRescan" class="btn btn-ghost btn-sm" title="Scan DOM & refresh captured media">Rescan</button>
-        <button id="btnClearTab" class="btn btn-ghost btn-sm" title="Clear captured items for this tab">Clear</button>
+      <!-- Page Action Bar + yt-dlp Quality Presets -->
+      <section class="page-card">
+        <div class="page-actions">
+          <button id="btnSendPage" class="btn btn-ytdlp btn-sm flex-1" title="Send active tab URL to Filger using yt-dlp">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+            <span id="btnSendPageText">Send Page (Best)</span>
+          </button>
+          <button id="btnProbePage" class="btn btn-ghost btn-sm" title="Inspect available qualities, sizes & subtitles on server">Probe</button>
+          <button id="btnRescan" class="btn btn-ghost btn-sm" title="Scan DOM & refresh captured media">Rescan</button>
+          <button id="btnClearTab" class="btn btn-ghost btn-sm" title="Clear captured items for this tab">Clear</button>
+        </div>
+        <div id="pageQualityRow" class="quality-preset-row">
+          <button type="button" class="q-chip active" data-page-quality="best">Best</button>
+          <button type="button" class="q-chip" data-page-quality="2160p">4K</button>
+          <button type="button" class="q-chip" data-page-quality="1080p">1080p</button>
+          <button type="button" class="q-chip" data-page-quality="720p">720p</button>
+          <button type="button" class="q-chip" data-page-quality="480p">480p</button>
+          <button type="button" class="q-chip q-chip-audio" data-page-quality="audio-mp3">MP3</button>
+        </div>
       </section>
 
       <!-- Scrollable Captured Media Area -->
       <div class="scroll-area">
+        <!-- Server Quality Probe Panel -->
+        <div id="probePanel" class="probe-panel hidden"></div>
+
         <div id="filgerSelfNotice" class="empty-box hidden">
           <strong>Filger Tab Active</strong>
           <span>Media sniffing is paused on your own Filger server tab.</span>

@@ -21,8 +21,16 @@ import (
 )
 
 type QualityPreset struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID         string  `json:"id"`
+	Label      string  `json:"label"`
+	Width      int     `json:"width,omitempty"`
+	Height     int     `json:"height,omitempty"`
+	FPS        float64 `json:"fps,omitempty"`
+	BitrateBps int64   `json:"bitrateBps,omitempty"`
+	Codec      string  `json:"codec,omitempty"`
+	AudioCodec string  `json:"audioCodec,omitempty"`
+	SizeBytes  int64   `json:"sizeBytes,omitempty"`
+	URL        string  `json:"url,omitempty"`
 }
 
 type ProbeSubtitle struct {
@@ -45,6 +53,12 @@ type ProbeResult struct {
 	MimeType       string          `json:"mimeType,omitempty"`
 	Resumable      bool            `json:"resumable"`
 	DurationSec    float64         `json:"durationSec,omitempty"`
+	Width          int             `json:"width,omitempty"`
+	Height         int             `json:"height,omitempty"`
+	FPS            float64         `json:"fps,omitempty"`
+	BitrateBps     int64           `json:"bitrateBps,omitempty"`
+	VideoCodec     string          `json:"videoCodec,omitempty"`
+	AudioCodec     string          `json:"audioCodec,omitempty"`
 	Thumbnail      string          `json:"thumbnail,omitempty"`
 	Extractor      string          `json:"extractor,omitempty"`
 	Qualities      []QualityPreset `json:"qualities,omitempty"`
@@ -90,19 +104,21 @@ func defaultStreamQualities(maxHeight int) []QualityPreset {
 		height int
 		label  string
 	}{
+		{"2160p", 2160, "4K 2160p Ultra HD (MP4)"},
+		{"1440p", 1440, "1440p QHD (MP4)"},
 		{"1080p", 1080, "1080p Full HD (MP4)"},
 		{"720p", 720, "720p HD (MP4)"},
 		{"480p", 480, "480p SD (MP4)"},
 		{"360p", 360, "360p Data Saver (MP4)"},
 	}
 	for _, t := range tiers {
-		if maxHeight == 0 || t.height <= maxHeight {
-			out = append(out, QualityPreset{ID: t.id, Label: t.label})
+		if (maxHeight == 0 && t.height <= 1080) || (maxHeight > 0 && t.height <= maxHeight) {
+			out = append(out, QualityPreset{ID: t.id, Label: t.label, Height: t.height})
 		}
 	}
 	out = append(out,
-		QualityPreset{ID: "audio-mp3", Label: "Audio Only (MP3)"},
 		QualityPreset{ID: "audio-m4a", Label: "Audio Only (M4A)"},
+		QualityPreset{ID: "audio-mp3", Label: "Audio Only (MP3)"},
 	)
 	return out
 }
@@ -230,11 +246,7 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 	}
 
 	filename := inferFilenameFromResponse(resp, resp.Request.URL)
-	var siblingSubs []ProbeSubtitle
-	if isVideoDirectResponse(filename, ct) {
-		siblingSubs = m.probeSiblingVideoSubtitles(ctx, resp.Request.URL, headers)
-	}
-	return &ProbeResult{
+	res := &ProbeResult{
 		URL:         finalURL,
 		Kind:        "direct",
 		Engine:      "http",
@@ -243,8 +255,20 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 		TotalBytes:  totalBytes,
 		MimeType:    ct,
 		Resumable:   resumable,
-		Subtitles:   siblingSubs,
-	}, nil
+	}
+	if isVideoDirectResponse(filename, ct) {
+		res.Subtitles = m.probeSiblingVideoSubtitles(ctx, resp.Request.URL, headers)
+		if info := m.runFFprobeStreamInfo(ctx, finalURL, headers, 8*time.Second); info != nil {
+			res.DurationSec = info.DurationSec
+			res.Width = info.Width
+			res.Height = info.Height
+			res.FPS = info.FPS
+			res.BitrateBps = info.BitrateBps
+			res.VideoCodec = info.VideoCodec
+			res.AudioCodec = info.AudioCodec
+		}
+	}
+	return res, nil
 }
 
 func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind string, headers map[string]string) (*ProbeResult, error) {
@@ -278,26 +302,27 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		Extractor      string  `json:"extractor_key"`
 		Filesize       int64   `json:"filesize"`
 		FilesizeApprox int64   `json:"filesize_approx"`
+		Width          int     `json:"width"`
 		Height         int     `json:"height"`
-		Formats        []struct {
-			Height int `json:"height"`
-		} `json:"formats"`
-		Subtitles         map[string][]ytdlpSubFormat `json:"subtitles"`
+		FPS            float64 `json:"fps"`
+		TBR            float64 `json:"tbr"`
+		VCodec         string  `json:"vcodec"`
+		ACodec         string  `json:"acodec"`
+		Formats        []ytdlpFormatEntry             `json:"formats"`
+		Subtitles      map[string][]ytdlpSubFormat    `json:"subtitles"`
 		AutomaticCaptions map[string][]ytdlpSubFormat `json:"automatic_captions"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		return nil, fmt.Errorf("parse yt-dlp metadata: %w", err)
 	}
 
-	maxH := parsed.Height
-	for _, f := range parsed.Formats {
-		if f.Height > maxH {
-			maxH = f.Height
-		}
-	}
+	qualities, bestMeta := buildYtdlpQualityPresets(parsed.Formats, parsed.Duration, parsed.Width, parsed.Height, parsed.FPS, parsed.TBR, parsed.VCodec, parsed.ACodec)
 	sz := parsed.Filesize
 	if sz <= 0 {
 		sz = parsed.FilesizeApprox
+	}
+	if sz <= 0 && bestMeta.SizeBytes > 0 {
+		sz = bestMeta.SizeBytes
 	}
 
 	name := sanitizeFilename(parsed.Title)
@@ -378,9 +403,15 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		Filename:    name,
 		TotalBytes:  sz,
 		DurationSec: parsed.Duration,
+		Width:       bestMeta.Width,
+		Height:      bestMeta.Height,
+		FPS:         bestMeta.FPS,
+		BitrateBps:  bestMeta.BitrateBps,
+		VideoCodec:  bestMeta.Codec,
+		AudioCodec:  bestMeta.AudioCodec,
 		Thumbnail:   parsed.Thumbnail,
 		Extractor:   parsed.Extractor,
-		Qualities:   defaultStreamQualities(maxH),
+		Qualities:   qualities,
 		Subtitles:   subs,
 	}, nil
 }
@@ -412,49 +443,54 @@ func (m *Manager) probeStreamWithFFprobe(ctx context.Context, rawURL, kind strin
 		}, nil
 	}
 
-	var dur float64
+	var ffInfo *ffprobeStreamInfo
 	if m.cfg.FFprobePath != "" {
-		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		args := []string{
-			"-v", "quiet",
-			"-protocol_whitelist", "https,http,tcp,tls,crypto",
-			"-print_format", "json",
-			"-show_format",
-		}
-		if ua := strings.TrimSpace(headers["User-Agent"]); ua != "" {
-			args = append(args, "-user_agent", ua)
-		}
-		if hdrStr := formatFFmpegHeaders(headers); hdrStr != "" {
-			args = append(args, "-headers", hdrStr)
-		}
-		args = append(args, rawURL)
-		if out, err := exec.CommandContext(pctx, m.cfg.FFprobePath, args...).Output(); err == nil {
-			var parsed struct {
-				Format struct {
-					Duration string `json:"duration"`
-				} `json:"format"`
-			}
-			if json.Unmarshal(out, &parsed) == nil {
-				dur, _ = strconv.ParseFloat(parsed.Format.Duration, 64)
-			}
-		}
+		ffInfo = m.runFFprobeStreamInfo(ctx, rawURL, headers, 15*time.Second)
 	}
 
-	manifestSubs := m.probeManifestSubtitles(ctx, rawURL, kind, headers)
+	manifestSubs, manifestVariants := m.probeManifestDetails(ctx, rawURL, kind, headers)
 	sortProbeSubtitles(manifestSubs)
 
-	return &ProbeResult{
+	qualities := manifestVariants
+	if len(qualities) == 0 {
+		qualities = []QualityPreset{{ID: "best", Label: "Best Stream Copy (MP4)"}}
+	}
+
+	res := &ProbeResult{
 		URL:         rawURL,
 		Kind:        kind,
 		Engine:      "ffmpeg",
 		EngineReady: true,
 		EngineHint:  "Using FFmpeg stream copy (-c copy, 0% video CPU). Install yt-dlp for multi-quality DASH/HLS selection.",
 		Filename:    filename,
-		DurationSec: dur,
-		Qualities:   []QualityPreset{{ID: "best", Label: "Best Stream Copy (MP4)"}},
+		Qualities:   qualities,
 		Subtitles:   manifestSubs,
-	}, nil
+	}
+	if ffInfo != nil {
+		res.DurationSec = ffInfo.DurationSec
+		res.Width = ffInfo.Width
+		res.Height = ffInfo.Height
+		res.FPS = ffInfo.FPS
+		res.BitrateBps = ffInfo.BitrateBps
+		res.VideoCodec = ffInfo.VideoCodec
+		res.AudioCodec = ffInfo.AudioCodec
+	}
+	if res.Height == 0 && len(manifestVariants) > 0 {
+		res.Width = manifestVariants[0].Width
+		res.Height = manifestVariants[0].Height
+		res.FPS = manifestVariants[0].FPS
+		res.BitrateBps = manifestVariants[0].BitrateBps
+		res.VideoCodec = manifestVariants[0].Codec
+		res.AudioCodec = manifestVariants[0].AudioCodec
+	}
+	if res.DurationSec > 0 {
+		for i := range res.Qualities {
+			if res.Qualities[i].SizeBytes <= 0 && res.Qualities[i].BitrateBps > 0 {
+				res.Qualities[i].SizeBytes = int64(res.DurationSec * float64(res.Qualities[i].BitrateBps) / 8.0)
+			}
+		}
+	}
+	return res, nil
 }
 
 func inferFilenameFromResponse(resp *http.Response, reqURL *url.URL) string {
@@ -754,15 +790,19 @@ func (m *Manager) probeSiblingVideoSubtitles(ctx context.Context, videoURL *url.
 
 var hlsAttrRe = regexp.MustCompile(`([A-Z0-9-]+)=("([^"]*)"|([^,]*))`)
 
-// probeManifestSubtitles inspects raw HLS (.m3u8) or DASH (.mpd) manifests for declared text/subtitle tracks.
 func (m *Manager) probeManifestSubtitles(ctx context.Context, rawURL, kind string, headers map[string]string) []ProbeSubtitle {
+	subs, _ := m.probeManifestDetails(ctx, rawURL, kind, headers)
+	return subs
+}
+
+func (m *Manager) probeManifestDetails(ctx context.Context, rawURL, kind string, headers map[string]string) ([]ProbeSubtitle, []QualityPreset) {
 	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
 	client := NewSafeHTTPClient(m.cfg.AllowPrivateIPs, 8*time.Second)
 	req, err := http.NewRequestWithContext(pctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FilgerDownloader/1.0)")
 	for k, v := range headers {
@@ -770,22 +810,521 @@ func (m *Manager) probeManifestSubtitles(ctx context.Context, rawURL, kind strin
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return nil, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
 	if err != nil || len(body) == 0 {
-		return nil
+		return nil, nil
 	}
 	baseURL := resp.Request.URL
 
 	if kind == "hls" || strings.Contains(string(body[:min(128, len(body))]), "#EXTM3U") {
-		return parseHLSSubtitles(string(body), baseURL)
+		text := string(body)
+		return parseHLSSubtitles(text, baseURL), parseHLSVariants(text, baseURL)
 	}
-	return parseDASHSubtitles(body, baseURL)
+	return parseDASHSubtitles(body, baseURL), parseDASHVariants(body)
+}
+
+type ytdlpFormatEntry struct {
+	Width          int     `json:"width"`
+	Height         int     `json:"height"`
+	FPS            float64 `json:"fps"`
+	TBR            float64 `json:"tbr"`
+	VBR            float64 `json:"vbr"`
+	ABR            float64 `json:"abr"`
+	VCodec         string  `json:"vcodec"`
+	ACodec         string  `json:"acodec"`
+	Ext            string  `json:"ext"`
+	Filesize       int64   `json:"filesize"`
+	FilesizeApprox int64   `json:"filesize_approx"`
+	URL            string  `json:"url"`
+}
+
+func friendlyCodecName(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || s == "none" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(s, "avc1"), strings.HasPrefix(s, "h264"), strings.Contains(s, "avc"):
+		return "H.264"
+	case strings.HasPrefix(s, "hev1"), strings.HasPrefix(s, "hvc1"), strings.HasPrefix(s, "hevc"), strings.Contains(s, "h265"):
+		return "HEVC"
+	case strings.HasPrefix(s, "vp09"), strings.HasPrefix(s, "vp9"):
+		return "VP9"
+	case strings.HasPrefix(s, "vp08"), strings.HasPrefix(s, "vp8"):
+		return "VP8"
+	case strings.HasPrefix(s, "av01"), strings.HasPrefix(s, "av1"):
+		return "AV1"
+	case strings.HasPrefix(s, "mp4a"), strings.HasPrefix(s, "aac"):
+		return "AAC"
+	case strings.HasPrefix(s, "opus"):
+		return "Opus"
+	case strings.HasPrefix(s, "vorbis"):
+		return "Vorbis"
+	case strings.HasPrefix(s, "mp3"), strings.HasPrefix(s, "mp4a.6b"):
+		return "MP3"
+	case strings.HasPrefix(s, "ac-3"), strings.HasPrefix(s, "ec-3"), strings.HasPrefix(s, "ac3"):
+		return "AC3"
+	default:
+		if dot := strings.IndexByte(s, '.'); dot > 0 {
+			s = s[:dot]
+		}
+		return strings.ToUpper(s)
+	}
+}
+
+func parseCodecPair(codecsAttr string) (string, string) {
+	var video, audio string
+	for _, part := range strings.Split(codecsAttr, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		name := friendlyCodecName(p)
+		switch name {
+		case "H.264", "HEVC", "VP9", "VP8", "AV1":
+			if video == "" {
+				video = name
+			}
+		case "AAC", "Opus", "Vorbis", "MP3", "AC3":
+			if audio == "" {
+				audio = name
+			}
+		}
+	}
+	return video, audio
+}
+
+func buildYtdlpQualityPresets(
+	formats []ytdlpFormatEntry,
+	durationSec float64,
+	fallbackW, fallbackH int,
+	fallbackFPS, fallbackTBR float64,
+	fallbackVCodec, fallbackACodec string,
+) ([]QualityPreset, QualityPreset) {
+	// Find best audio-only stream so video-only adaptive streams get accurate combined size & audio codec.
+	var bestAudio ytdlpFormatEntry
+	var bestAudioScore float64
+	for _, f := range formats {
+		isAudioOnly := (f.VCodec == "none" || f.Height == 0) && f.ACodec != "" && f.ACodec != "none"
+		if !isAudioOnly {
+			continue
+		}
+		br := f.ABR
+		if br <= 0 {
+			br = f.TBR
+		}
+		if br >= bestAudioScore {
+			bestAudioScore = br
+			bestAudio = f
+		}
+	}
+	bestAudioSize := bestAudio.Filesize
+	if bestAudioSize <= 0 {
+		bestAudioSize = bestAudio.FilesizeApprox
+	}
+	bestAudioBps := int64(bestAudioScore * 1000)
+	if bestAudioSize <= 0 && durationSec > 0 && bestAudioBps > 0 {
+		bestAudioSize = int64(durationSec * float64(bestAudioBps) / 8.0)
+	}
+	bestAudioCodec := friendlyCodecName(bestAudio.ACodec)
+	if bestAudioCodec == "" {
+		bestAudioCodec = friendlyCodecName(fallbackACodec)
+	}
+
+	tiers := []struct {
+		id     string
+		minH   int
+		maxH   int
+		label  string
+	}{
+		{"2160p", 1800, 2600, "4K 2160p"},
+		{"1440p", 1200, 1799, "1440p QHD"},
+		{"1080p", 900, 1199, "1080p Full HD"},
+		{"720p", 600, 899, "720p HD"},
+		{"480p", 400, 599, "480p SD"},
+		{"360p", 200, 399, "360p"},
+	}
+
+	pickBestInRange := func(minH, maxH int) (QualityPreset, bool) {
+		var best *ytdlpFormatEntry
+		var bestScore float64
+		for i := range formats {
+			f := &formats[i]
+			if f.Height < minH || f.Height > maxH {
+				continue
+			}
+			if f.VCodec == "none" {
+				continue
+			}
+			br := f.TBR
+			if br <= 0 {
+				br = f.VBR
+			}
+			// Slightly prefer H.264/MP4 for direct-play compatibility when bitrate is comparable.
+			codecBonus := 0.0
+			vc := friendlyCodecName(f.VCodec)
+			if vc == "H.264" {
+				codecBonus = 50.0
+			}
+			score := float64(f.Height)*10 + f.FPS*2 + br/50 + codecBonus
+			if best == nil || score > bestScore {
+				best = f
+				bestScore = score
+			}
+		}
+		if best == nil {
+			return QualityPreset{}, false
+		}
+		vBps := int64(best.TBR * 1000)
+		if vBps <= 0 {
+			vBps = int64(best.VBR * 1000)
+		}
+		hasAudio := best.ACodec != "" && best.ACodec != "none"
+		totalBps := vBps
+		if !hasAudio && bestAudioBps > 0 {
+			totalBps += bestAudioBps
+		}
+		sz := best.Filesize
+		if sz <= 0 {
+			sz = best.FilesizeApprox
+		}
+		if sz > 0 && !hasAudio && bestAudioSize > 0 {
+			sz += bestAudioSize
+		}
+		if sz <= 0 && durationSec > 0 && totalBps > 0 {
+			sz = int64(durationSec * float64(totalBps) / 8.0)
+		}
+		ac := friendlyCodecName(best.ACodec)
+		if ac == "" {
+			ac = bestAudioCodec
+		}
+		return QualityPreset{
+			Width:      best.Width,
+			Height:     best.Height,
+			FPS:        best.FPS,
+			BitrateBps: totalBps,
+			Codec:      friendlyCodecName(best.VCodec),
+			AudioCodec: ac,
+			SizeBytes:  sz,
+		}, true
+	}
+
+	var tierPresets []QualityPreset
+	var highestMeta QualityPreset
+	for _, t := range tiers {
+		if q, ok := pickBestInRange(t.minH, t.maxH); ok {
+			q.ID = t.id
+			if q.FPS >= 50 {
+				q.Label = fmt.Sprintf("%s · %.0ffps", t.label, q.FPS)
+			} else {
+				q.Label = t.label
+			}
+			if highestMeta.Height == 0 {
+				highestMeta = q
+			}
+			tierPresets = append(tierPresets, q)
+		}
+	}
+
+	if highestMeta.Height == 0 && fallbackH > 0 {
+		bps := int64(fallbackTBR * 1000)
+		var est int64
+		if durationSec > 0 && bps > 0 {
+			est = int64(durationSec * float64(bps) / 8.0)
+		}
+		highestMeta = QualityPreset{
+			ID:         "best",
+			Label:      fmt.Sprintf("%dp", fallbackH),
+			Width:      fallbackW,
+			Height:     fallbackH,
+			FPS:        fallbackFPS,
+			BitrateBps: bps,
+			Codec:      friendlyCodecName(fallbackVCodec),
+			AudioCodec: friendlyCodecName(fallbackACodec),
+			SizeBytes:  est,
+		}
+	}
+
+	if len(tierPresets) == 0 {
+		return defaultStreamQualities(highestMeta.Height), highestMeta
+	}
+
+	bestEntry := highestMeta
+	bestEntry.ID = "best"
+	if highestMeta.Height > 0 {
+		bestEntry.Label = fmt.Sprintf("Best (%dp)", highestMeta.Height)
+	} else {
+		bestEntry.Label = "Best Available (MP4)"
+	}
+
+	out := make([]QualityPreset, 0, len(tierPresets)+3)
+	out = append(out, bestEntry)
+	out = append(out, tierPresets...)
+	out = append(out,
+		QualityPreset{
+			ID:         "audio-m4a",
+			Label:      "Audio Only (M4A)",
+			BitrateBps: bestAudioBps,
+			AudioCodec: "AAC",
+			SizeBytes:  bestAudioSize,
+		},
+		QualityPreset{
+			ID:         "audio-mp3",
+			Label:      "Audio Only (MP3)",
+			BitrateBps: bestAudioBps,
+			AudioCodec: "MP3",
+			SizeBytes:  bestAudioSize,
+		},
+	)
+	return out, highestMeta
+}
+
+type ffprobeStreamInfo struct {
+	DurationSec float64
+	Width       int
+	Height      int
+	FPS         float64
+	BitrateBps  int64
+	VideoCodec  string
+	AudioCodec  string
+}
+
+func (m *Manager) runFFprobeStreamInfo(ctx context.Context, rawURL string, headers map[string]string, timeout time.Duration) *ffprobeStreamInfo {
+	if m.cfg.FFprobePath == "" {
+		return nil
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	args := []string{
+		"-v", "quiet",
+		"-protocol_whitelist", "https,http,tcp,tls,crypto",
+		"-print_format", "json",
+		"-show_format",
+		"-show_streams",
+	}
+	if ua := strings.TrimSpace(headers["User-Agent"]); ua != "" {
+		args = append(args, "-user_agent", ua)
+	}
+	if hdrStr := formatFFmpegHeaders(headers); hdrStr != "" {
+		args = append(args, "-headers", hdrStr)
+	}
+	args = append(args, rawURL)
+	out, err := exec.CommandContext(pctx, m.cfg.FFprobePath, args...).Output()
+	if err != nil {
+		return nil
+	}
+	var parsed struct {
+		Format struct {
+			Duration string `json:"duration"`
+			BitRate  string `json:"bit_rate"`
+		} `json:"format"`
+		Streams []struct {
+			CodecType  string `json:"codec_type"`
+			CodecName  string `json:"codec_name"`
+			Width      int    `json:"width"`
+			Height     int    `json:"height"`
+			AvgFPS     string `json:"avg_frame_rate"`
+			RFrameRate string `json:"r_frame_rate"`
+			BitRate    string `json:"bit_rate"`
+		} `json:"streams"`
+	}
+	if json.Unmarshal(out, &parsed) != nil {
+		return nil
+	}
+	info := &ffprobeStreamInfo{}
+	info.DurationSec, _ = strconv.ParseFloat(parsed.Format.Duration, 64)
+	info.BitrateBps, _ = strconv.ParseInt(parsed.Format.BitRate, 10, 64)
+	for _, s := range parsed.Streams {
+		if s.CodecType == "video" && s.Height > info.Height {
+			info.Width = s.Width
+			info.Height = s.Height
+			info.VideoCodec = friendlyCodecName(s.CodecName)
+			info.FPS = parseFFprobeFPS(s.AvgFPS)
+			if info.FPS <= 0 {
+				info.FPS = parseFFprobeFPS(s.RFrameRate)
+			}
+			if info.BitrateBps <= 0 {
+				info.BitrateBps, _ = strconv.ParseInt(s.BitRate, 10, 64)
+			}
+		} else if s.CodecType == "audio" && info.AudioCodec == "" {
+			info.AudioCodec = friendlyCodecName(s.CodecName)
+		}
+	}
+	return info
+}
+
+func parseFFprobeFPS(raw string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "0/0" {
+		return 0
+	}
+	if numStr, denStr, ok := strings.Cut(raw, "/"); ok {
+		num, err1 := strconv.ParseFloat(numStr, 64)
+		den, err2 := strconv.ParseFloat(denStr, 64)
+		if err1 == nil && err2 == nil && den > 0 && num/den <= 240 {
+			return num / den
+		}
+		return 0
+	}
+	v, _ := strconv.ParseFloat(raw, 64)
+	if v > 240 {
+		return 0
+	}
+	return v
+}
+
+func parseHLSVariants(manifest string, baseURL *url.URL) []QualityPreset {
+	var out []QualityPreset
+	scanner := bufio.NewScanner(strings.NewReader(manifest))
+	var pending *QualityPreset
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#EXT-X-STREAM-INF:") {
+			attrs := make(map[string]string)
+			for _, match := range hlsAttrRe.FindAllStringSubmatch(line[len("#EXT-X-STREAM-INF:"):], -1) {
+				val := match[3]
+				if val == "" {
+					val = match[4]
+				}
+				attrs[match[1]] = val
+			}
+			var w, h int
+			if resStr := attrs["RESOLUTION"]; resStr != "" {
+				if ws, hs, ok := strings.Cut(strings.ToLower(resStr), "x"); ok {
+					w, _ = strconv.Atoi(ws)
+					h, _ = strconv.Atoi(hs)
+				}
+			}
+			bw, _ := strconv.ParseInt(attrs["AVERAGE-BANDWIDTH"], 10, 64)
+			if bw <= 0 {
+				bw, _ = strconv.ParseInt(attrs["BANDWIDTH"], 10, 64)
+			}
+			fps, _ := strconv.ParseFloat(attrs["FRAME-RATE"], 64)
+			vc, ac := parseCodecPair(attrs["CODECS"])
+			id := "best"
+			label := "Stream"
+			if h > 0 {
+				id = fmt.Sprintf("%dp", h)
+				label = fmt.Sprintf("%dp", h)
+				if h >= 2160 {
+					label = "4K 2160p"
+				}
+				if fps >= 50 {
+					label = fmt.Sprintf("%s · %.0ffps", label, fps)
+				}
+			} else if bw > 0 {
+				label = fmt.Sprintf("%.1f Mbps", float64(bw)/1_000_000.0)
+			}
+			pending = &QualityPreset{
+				ID:         id,
+				Label:      label,
+				Width:      w,
+				Height:     h,
+				FPS:        fps,
+				BitrateBps: bw,
+				Codec:      vc,
+				AudioCodec: ac,
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if pending != nil {
+			pending.URL = resolveRelativeURL(baseURL, line)
+			out = append(out, *pending)
+			pending = nil
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Height != out[j].Height {
+			return out[i].Height > out[j].Height
+		}
+		return out[i].BitrateBps > out[j].BitrateBps
+	})
+	return out
+}
+
+func parseDASHVariants(raw []byte) []QualityPreset {
+	type dashRep struct {
+		ID        string `xml:"id,attr"`
+		MimeType  string `xml:"mimeType,attr"`
+		Codecs    string `xml:"codecs,attr"`
+		Width     int    `xml:"width,attr"`
+		Height    int    `xml:"height,attr"`
+		Bandwidth int64  `xml:"bandwidth,attr"`
+		FrameRate string `xml:"frameRate,attr"`
+	}
+	type dashAdapt struct {
+		ContentType    string    `xml:"contentType,attr"`
+		MimeType       string    `xml:"mimeType,attr"`
+		Representation []dashRep `xml:"Representation"`
+	}
+	type dashPeriod struct {
+		AdaptationSet []dashAdapt `xml:"AdaptationSet"`
+	}
+	type dashMPD struct {
+		Period []dashPeriod `xml:"Period"`
+	}
+	var mpd dashMPD
+	if xml.Unmarshal(raw, &mpd) != nil {
+		return nil
+	}
+	var out []QualityPreset
+	seen := make(map[string]struct{})
+	for _, p := range mpd.Period {
+		for _, a := range p.AdaptationSet {
+			ct := strings.ToLower(a.ContentType)
+			mt := strings.ToLower(a.MimeType)
+			for _, r := range a.Representation {
+				rmt := strings.ToLower(r.MimeType)
+				isVideo := ct == "video" || strings.HasPrefix(mt, "video/") || strings.HasPrefix(rmt, "video/") || r.Height > 0
+				if !isVideo || r.Height <= 0 {
+					continue
+				}
+				fps := parseFFprobeFPS(r.FrameRate)
+				vc, ac := parseCodecPair(r.Codecs)
+				key := fmt.Sprintf("%d-%d-%s", r.Height, r.Bandwidth/100000, vc)
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				label := fmt.Sprintf("%dp", r.Height)
+				if r.Height >= 2160 {
+					label = "4K 2160p"
+				}
+				if fps >= 50 {
+					label = fmt.Sprintf("%s · %.0ffps", label, fps)
+				}
+				out = append(out, QualityPreset{
+					ID:         fmt.Sprintf("%dp", r.Height),
+					Label:      label,
+					Width:      r.Width,
+					Height:     r.Height,
+					FPS:        fps,
+					BitrateBps: r.Bandwidth,
+					Codec:      vc,
+					AudioCodec: ac,
+				})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Height != out[j].Height {
+			return out[i].Height > out[j].Height
+		}
+		return out[i].BitrateBps > out[j].BitrateBps
+	})
+	return out
 }
 
 func parseHLSSubtitles(manifest string, baseURL *url.URL) []ProbeSubtitle {

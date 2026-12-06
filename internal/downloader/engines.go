@@ -375,6 +375,10 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		args = append(args, "-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0")
 	case "audio-m4a":
 		args = append(args, "-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a")
+	case "2160p", "4k":
+		args = append(args, "-f", "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best", "--merge-output-format", "mp4")
+	case "1440p":
+		args = append(args, "-f", "bestvideo[height<=1440]+bestaudio/best[height<=1440]/best", "--merge-output-format", "mp4")
 	case "1080p":
 		args = append(args, "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best", "--merge-output-format", "mp4")
 	case "720p":

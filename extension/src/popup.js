@@ -8,6 +8,11 @@ let activeTab = null;
 let currentSettings = null;
 let capturedItems = [];
 let selectedSubIds = new Set();
+let selectedPageQuality = 'best';
+const expandedItemIds = new Set();
+const selectedVariantByItem = new Map();
+let autoExpandedOnce = false;
+let activeProbe = null; // { url, headers, loading, error, result, selectedId, includeSubs }
 let queueTimer = null;
 let activeView = 'grabber';
 
@@ -56,6 +61,47 @@ function formatBytes(bytes) {
 function formatSpeed(bps) {
   const s = formatBytes(bps);
   return s ? `${s}/s` : '';
+}
+
+function formatBitrate(bps) {
+  const n = Number(bps) || 0;
+  if (n <= 0) return '';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} Mbps`;
+  return `${Math.round(n / 1000)} kbps`;
+}
+
+function formatDuration(sec) {
+  const s = Math.round(Number(sec) || 0);
+  if (s <= 0) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  const pad = (v) => String(v).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${pad(m)}:${pad(rem)}`;
+}
+
+function shortQualityLabel(qId) {
+  switch (String(qId || 'best')) {
+    case '2160p':
+    case '4k':
+      return '4K';
+    case '1440p':
+      return '1440p';
+    case '1080p':
+      return '1080p';
+    case '720p':
+      return '720p';
+    case '480p':
+      return '480p';
+    case '360p':
+      return '360p';
+    case 'audio-mp3':
+      return 'MP3';
+    case 'audio-m4a':
+      return 'M4A';
+    default:
+      return 'Best';
+  }
 }
 
 function hostOf(url) {
@@ -232,6 +278,9 @@ function renderConnectionUI(settings) {
   populateMountSelects(settings?.cachedMounts || [], settings?.defaultMount || '');
 
   const engBox = $('engineStatusBox');
+  const headerPills = $('headerEnginePills');
+  const pillYtdlp = $('pillYtdlp');
+  const pillFfmpeg = $('pillFfmpeg');
   if (settings?.cachedStatus) {
     const st = settings.cachedStatus;
     const parts = [];
@@ -239,8 +288,14 @@ function renderConnectionUI(settings) {
     parts.push(st.ffmpegReady ? 'FFmpeg ready' : 'FFmpeg missing');
     engBox.textContent = `Connected • ${parts.join(' • ')}`;
     engBox.classList.remove('hidden');
+    if (headerPills && pillYtdlp && pillFfmpeg) {
+      headerPills.classList.toggle('hidden', !connected || (!st.ytdlpReady && !st.ffmpegReady));
+      pillYtdlp.classList.toggle('hidden', !st.ytdlpReady);
+      pillFfmpeg.classList.toggle('hidden', !st.ffmpegReady);
+    }
   } else {
     engBox.classList.add('hidden');
+    if (headerPills) headerPills.classList.add('hidden');
   }
 }
 
@@ -434,8 +489,236 @@ function updateSendButtonLabels() {
   const subCount = selectedSubIds.size;
   document.querySelectorAll('[data-send-media]').forEach((btn) => {
     if (btn.dataset.sent === '1') return;
-    btn.textContent = subCount > 0 ? `Send +${subCount}` : 'Send';
+    const qLbl = btn.dataset.qualityLabel || '';
+    const base = qLbl ? `Send ${qLbl}` : 'Send';
+    btn.textContent = subCount > 0 ? `${base} +${subCount}` : base;
   });
+}
+
+function updatePageQualityUI() {
+  document.querySelectorAll('[data-page-quality]').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.pageQuality === selectedPageQuality);
+  });
+  const qLbl = shortQualityLabel(selectedPageQuality);
+  $('btnSendPageText').textContent = `Send Page (${qLbl})`;
+}
+
+document.querySelectorAll('[data-page-quality]').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    selectedPageQuality = chip.dataset.pageQuality || 'best';
+    updatePageQualityUI();
+  });
+});
+
+function renderProbePanel() {
+  const panel = $('probePanel');
+  if (!panel) return;
+  if (!activeProbe) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+    return;
+  }
+  panel.classList.remove('hidden');
+  panel.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'probe-head';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'probe-title';
+  titleEl.textContent = activeProbe.loading
+    ? 'Probing video quality on server...'
+    : activeProbe.error
+      ? 'Server Probe Failed'
+      : `Server Quality Probe · ${activeProbe.result?.title || activeProbe.result?.filename || 'Media'}`;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn btn-ghost btn-xs';
+  closeBtn.textContent = 'Close';
+  closeBtn.addEventListener('click', () => {
+    activeProbe = null;
+    renderProbePanel();
+  });
+  head.appendChild(titleEl);
+  head.appendChild(closeBtn);
+  panel.appendChild(head);
+
+  if (activeProbe.loading) {
+    const sub = document.createElement('div');
+    sub.className = 'probe-subline';
+    sub.textContent = 'Inspecting available resolutions, codecs, bitrates, sizes & subtitles...';
+    panel.appendChild(sub);
+    return;
+  }
+
+  if (activeProbe.error) {
+    const err = document.createElement('div');
+    err.className = 'probe-subline';
+    err.style.color = '#fda4af';
+    err.textContent = activeProbe.error;
+    panel.appendChild(err);
+    return;
+  }
+
+  const r = activeProbe.result;
+  if (!r) return;
+
+  const summaryParts = [];
+  if (r.extractor) summaryParts.push(r.extractor);
+  else if (r.engine) summaryParts.push(r.engine);
+  if (r.width > 0 && r.height > 0) summaryParts.push(`${r.width}×${r.height}`);
+  if (r.fps >= 50) summaryParts.push(`${Math.round(r.fps)}fps`);
+  if (r.videoCodec) summaryParts.push(r.audioCodec ? `${r.videoCodec}/${r.audioCodec}` : r.videoCodec);
+  if (r.durationSec > 0) summaryParts.push(formatDuration(r.durationSec));
+  if (r.totalBytes > 0) summaryParts.push(formatBytes(r.totalBytes));
+
+  if (summaryParts.length > 0) {
+    const strip = document.createElement('div');
+    strip.className = 'quality-meta-strip';
+    const left = document.createElement('span');
+    left.textContent = summaryParts.join(' • ');
+    strip.appendChild(left);
+    panel.appendChild(strip);
+  }
+
+  const qualities = Array.isArray(r.qualities) ? r.qualities : [];
+  if (qualities.length > 0) {
+    const list = document.createElement('div');
+    list.className = 'variant-list';
+    for (const q of qualities.slice(0, 7)) {
+      const isSelected = activeProbe.selectedId === q.id;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `variant-row${isSelected ? ' selected' : ''}`;
+
+      const left = document.createElement('span');
+      left.className = 'variant-row-left';
+      left.textContent = `${isSelected ? '●' : '○'} ${q.label || q.id}`;
+
+      const specs = [];
+      if (q.bitrateBps > 0) specs.push(formatBitrate(q.bitrateBps));
+      if (q.codec) specs.push(q.codec);
+      else if (q.audioCodec) specs.push(q.audioCodec);
+      if (q.sizeBytes > 0) specs.push(`~${formatBytes(q.sizeBytes)}`);
+
+      const right = document.createElement('span');
+      right.className = 'variant-row-right';
+      right.textContent = specs.join(' · ');
+
+      row.appendChild(left);
+      row.appendChild(right);
+      row.addEventListener('click', () => {
+        activeProbe.selectedId = q.id;
+        renderProbePanel();
+      });
+      list.appendChild(row);
+    }
+    panel.appendChild(list);
+  }
+
+  const probeSubs = Array.isArray(r.subtitles) ? r.subtitles : [];
+  const foot = document.createElement('div');
+  foot.className = 'media-card-footer';
+
+  const subInfo = document.createElement('span');
+  subInfo.className = 'sub-pair-hint';
+  if (probeSubs.length > 0) {
+    const langs = probeSubs.slice(0, 3).map((s) => s.lang.toUpperCase()).join(', ');
+    subInfo.textContent = `Subtitles: ${langs}`;
+  } else {
+    subInfo.textContent = 'Downloads 100% on Filger VPS';
+  }
+
+  const chosen = qualities.find((q) => q.id === activeProbe.selectedId) || qualities[0] || null;
+  const sendBtn = document.createElement('button');
+  sendBtn.type = 'button';
+  sendBtn.className = 'btn btn-primary btn-xs';
+  const sendLbl = chosen ? shortQualityLabel(chosen.id) : 'Best';
+  const szHint = chosen?.sizeBytes > 0 ? ` (~${formatBytes(chosen.sizeBytes)})` : '';
+  sendBtn.textContent = `Send ${sendLbl} to VPS${szHint}`;
+  sendBtn.addEventListener('click', async () => {
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Sending...';
+    const chosenId = chosen?.id || 'best';
+    const isAudio = chosenId === 'audio-mp3' || chosenId === 'audio-m4a';
+    const targetUrl = chosen?.url || activeProbe.url;
+    const subLangs = probeSubs.length > 0 && !isAudio
+      ? probeSubs.slice(0, 2).map((s) => s.lang).join(',')
+      : '';
+    const customName = $('optCustomName').checked ? $('customFilename').value.trim() : '';
+    const res = await sendBg({
+      type: 'SEND_DOWNLOAD',
+      payload: {
+        mount: $('destMount').value,
+        targetDir: $('destDir').value.trim() || '/',
+        url: targetUrl,
+        engine: chosen?.url ? 'auto' : (r.engine || 'auto'),
+        quality: chosen?.url ? '' : chosenId,
+        audioOnly: isAudio,
+        subtitleLangs: subLangs,
+        subtitleAuto: probeSubs.some((s) => s.auto),
+        filename: customName || (r.filename || ''),
+        headers: activeProbe.headers || {},
+        pageUrl: activeTab?.url || '',
+        includeCookies: $('optCookies').checked,
+        subtitleTargets: isAudio ? [] : getSelectedSubTargets(),
+        tabId: activeTab?.id,
+      },
+    });
+    if (res.ok) {
+      sendBtn.className = 'btn btn-ok btn-xs';
+      sendBtn.textContent = 'Queued!';
+      showToast(`Queued ${sendLbl} on Filger server!`, 'ok');
+    } else {
+      sendBtn.disabled = false;
+      sendBtn.textContent = `Send ${sendLbl} to VPS${szHint}`;
+      showToast(res.error || 'Failed to send download', 'err');
+    }
+  });
+
+  foot.appendChild(subInfo);
+  foot.appendChild(sendBtn);
+  panel.appendChild(foot);
+}
+
+async function runServerProbe(targetUrl, headers = {}) {
+  if (!currentSettings?.serverUrl || !currentSettings?.apiToken) {
+    switchTab('settings');
+    showToast('Connect your Filger server first', 'err');
+    return;
+  }
+  activeProbe = {
+    url: targetUrl,
+    headers,
+    loading: true,
+    error: '',
+    result: null,
+    selectedId: 'best',
+    includeSubs: true,
+  };
+  renderProbePanel();
+
+  const res = await sendBg({
+    type: 'PROBE_URL',
+    url: targetUrl,
+    headers,
+    pageUrl: activeTab?.url || '',
+    includeCookies: $('optCookies').checked,
+  });
+
+  if (!activeProbe || activeProbe.url !== targetUrl) return;
+  if (!res.ok || !res.probe) {
+    activeProbe.loading = false;
+    activeProbe.error = res.error || 'Server probe returned no metadata';
+    renderProbePanel();
+    return;
+  }
+  activeProbe.loading = false;
+  activeProbe.result = res.probe;
+  const qs = Array.isArray(res.probe.qualities) ? res.probe.qualities : [];
+  const rec1080 = qs.find((q) => q.id === '1080p');
+  activeProbe.selectedId = rec1080 ? '1080p' : (qs[0]?.id || 'best');
+  renderProbePanel();
 }
 
 function renderCapturedMedia(data) {
@@ -450,7 +733,7 @@ function renderCapturedMedia(data) {
   // Highlight yt-dlp button on YouTube/Bilibili/TikTok/Twitter etc.
   const pageBtn = $('btnSendPage');
   pageBtn.classList.toggle('featured', !!data?.isYtdlpFriendly);
-  $('btnSendPageText').textContent = data?.isYtdlpFriendly ? 'Download Page (yt-dlp)' : 'Send Page (yt-dlp)';
+  updatePageQualityUI();
 
   if (data?.isFilgerOwn) {
     $('filgerSelfNotice').classList.remove('hidden');
@@ -468,10 +751,18 @@ function renderCapturedMedia(data) {
     if (!validSubIds.has(id)) selectedSubIds.delete(id);
   }
   if (autoPair && selectedSubIds.size === 0 && subs.length > 0) {
-    // Prefer ASS/SSA first, otherwise select detected subs (up to 4)
     const assSubs = subs.filter((s) => s.ext === 'ass' || s.ext === 'ssa');
     const pick = assSubs.length > 0 ? assSubs.slice(0, 4) : subs.slice(0, 4);
     for (const s of pick) selectedSubIds.add(s.id);
+  }
+
+  // Auto-expand the first multi-quality HLS/DASH stream once so variants are immediately visible
+  if (!autoExpandedOnce) {
+    const firstMulti = videos.find((v) => Array.isArray(v.variants) && v.variants.length > 1);
+    if (firstMulti) {
+      expandedItemIds.add(firstMulti.id);
+      autoExpandedOnce = true;
+    }
   }
 
   // Render Videos & Streams
@@ -480,18 +771,53 @@ function renderCapturedMedia(data) {
   $('mediaSection').classList.toggle('hidden', videos.length === 0);
   $('mediaCountLabel').textContent = String(videos.length);
 
-  for (const item of videos) {
-    const card = document.createElement('div');
-    card.className = 'media-card';
+  const selectedSubs = getSelectedSubTargets();
 
-    const info = document.createElement('div');
-    info.className = 'media-info';
+  for (const item of videos) {
+    const variants = Array.isArray(item.variants) ? item.variants : [];
+    const hasVariants = variants.length > 1;
+    const isExpanded = hasVariants && expandedItemIds.has(item.id);
+    const chosenVarIdx = selectedVariantByItem.has(item.id)
+      ? Math.min(selectedVariantByItem.get(item.id), Math.max(0, variants.length - 1))
+      : 0;
+    const chosenVariant = variants[chosenVarIdx] || null;
+
+    const card = document.createElement('div');
+    card.className = `media-card-rich${hasVariants ? ' has-variants' : ''}`;
+
+    // Top row: filename + variant count toggle / file size
+    const topRow = document.createElement('div');
+    topRow.className = 'media-card-top';
 
     const title = document.createElement('div');
     title.className = 'media-title';
     title.textContent = item.suggestedName || item.filename || item.url;
     title.title = item.url;
+    topRow.appendChild(title);
 
+    if (hasVariants) {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'variant-toggle-pill';
+      toggleBtn.textContent = `${variants.length} Qualities ${isExpanded ? '▲' : '▾'}`;
+      toggleBtn.addEventListener('click', () => {
+        if (expandedItemIds.has(item.id)) expandedItemIds.delete(item.id);
+        else expandedItemIds.add(item.id);
+        renderCapturedMedia(data);
+      });
+      topRow.appendChild(toggleBtn);
+    } else if (item.size > 0 || item.estSizeBytes > 0) {
+      const szTop = document.createElement('span');
+      szTop.style.fontSize = '10.5px';
+      szTop.style.fontWeight = '700';
+      szTop.style.color = '#e2e8f0';
+      szTop.style.whiteSpace = 'nowrap';
+      szTop.textContent = item.size > 0 ? formatBytes(item.size) : `~${formatBytes(item.estSizeBytes)}`;
+      topRow.appendChild(szTop);
+    }
+    card.appendChild(topRow);
+
+    // Badges row: format, resolution/fps, codec, REF/CK, +sub
     const meta = document.createElement('div');
     meta.className = 'media-meta';
 
@@ -508,17 +834,28 @@ function renderCapturedMedia(data) {
     fmtBadge.textContent = item.format;
     meta.appendChild(fmtBadge);
 
-    if (item.quality) {
+    const activeHeight = chosenVariant?.height || item.height || 0;
+    const activeFps = chosenVariant?.fps || item.fps || 0;
+    const qText = activeHeight > 0
+      ? `${activeHeight >= 2160 ? '4K · 2160p' : `${activeHeight}p`}${activeFps >= 50 ? ` · ${Math.round(activeFps)}fps` : ''}`
+      : (item.quality || '');
+
+    if (qText) {
       const q = document.createElement('span');
-      q.className = 'badge badge-quality';
-      q.textContent = item.quality;
+      q.className = `badge ${activeHeight >= 2160 || qText.includes('4K') ? 'badge-res-4k' : 'badge-res-hi'}`;
+      q.textContent = qText;
       meta.appendChild(q);
     }
-    if (item.size > 0) {
-      const sz = document.createElement('span');
-      sz.textContent = formatBytes(item.size);
-      meta.appendChild(sz);
+
+    const vCodec = chosenVariant?.codec || item.videoCodec || '';
+    const aCodec = chosenVariant?.audioCodec || item.audioCodec || '';
+    if (vCodec) {
+      const cb = document.createElement('span');
+      cb.className = 'badge badge-codec';
+      cb.textContent = aCodec ? `${vCodec} / ${aCodec}` : vCodec;
+      meta.appendChild(cb);
     }
+
     if (item.headers?.Referer || item.headers?.Origin) {
       const refBadge = document.createElement('span');
       refBadge.className = 'badge badge-hdr';
@@ -530,15 +867,105 @@ function renderCapturedMedia(data) {
       ].filter(Boolean).join('\n');
       meta.appendChild(refBadge);
     }
+
+    if (selectedSubs.length > 0) {
+      const subBadge = document.createElement('span');
+      subBadge.className = 'badge badge-ass';
+      subBadge.textContent = `+${selectedSubs.length} SUB`;
+      meta.appendChild(subBadge);
+    }
+
     const hostSpan = document.createElement('span');
     hostSpan.textContent = hostOf(item.url);
     meta.appendChild(hostSpan);
+    card.appendChild(meta);
 
-    info.appendChild(title);
-    info.appendChild(meta);
+    // Quality Metadata Strip (resolution, bitrate, duration, est. size)
+    const activeW = chosenVariant?.width || item.width || 0;
+    const activeBps = chosenVariant?.bitrateBps || item.bitrateBps || 0;
+    const activeDur = item.durationSec || 0;
+    const activeSz = chosenVariant?.sizeBytes || item.size || item.estSizeBytes || 0;
+    const stripSpecs = [];
+    if (activeW > 0 && activeHeight > 0) stripSpecs.push(`${activeW}×${activeHeight}`);
+    if (activeBps > 0) stripSpecs.push(formatBitrate(activeBps));
+    if (activeDur > 0) stripSpecs.push(formatDuration(activeDur));
+
+    if (stripSpecs.length > 0 || activeSz > 0) {
+      const strip = document.createElement('div');
+      strip.className = 'quality-meta-strip';
+      const left = document.createElement('span');
+      left.textContent = stripSpecs.join('  •  ') || hostOf(item.url);
+      const right = document.createElement('strong');
+      right.textContent = activeSz > 0 ? `${item.size > 0 ? '' : '~'}${formatBytes(activeSz)}` : '';
+      strip.appendChild(left);
+      if (right.textContent) strip.appendChild(right);
+      card.appendChild(strip);
+    }
+
+    // Inline Expandable Quality Variant Radio List
+    if (isExpanded) {
+      const vList = document.createElement('div');
+      vList.className = 'variant-list';
+      variants.slice(0, 6).forEach((v, vIdx) => {
+        const isSel = vIdx === chosenVarIdx;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `variant-row${isSel ? ' selected' : ''}`;
+
+        const left = document.createElement('span');
+        left.className = 'variant-row-left';
+        const bestTag = vIdx === 0 ? ' (Best)' : '';
+        left.textContent = `${isSel ? '●' : '○'} ${v.label}${bestTag}`;
+
+        const rightParts = [];
+        if (v.bitrateBps > 0) rightParts.push(formatBitrate(v.bitrateBps));
+        if (v.codec) rightParts.push(v.codec);
+        if (v.sizeBytes > 0) rightParts.push(`~${formatBytes(v.sizeBytes)}`);
+
+        const right = document.createElement('span');
+        right.className = 'variant-row-right';
+        right.textContent = rightParts.join(' · ');
+
+        row.appendChild(left);
+        row.appendChild(right);
+        row.addEventListener('click', () => {
+          selectedVariantByItem.set(item.id, vIdx);
+          renderCapturedMedia(data);
+        });
+        vList.appendChild(row);
+      });
+      card.appendChild(vList);
+    }
+
+    // Footer: paired subtitle note + Probe / Copy / Send CTA
+    const footer = document.createElement('div');
+    footer.className = 'media-card-footer';
+
+    const subHint = document.createElement('span');
+    subHint.className = 'sub-pair-hint';
+    if (selectedSubs.length > 0) {
+      const firstLang = selectedSubs[0].lang && selectedSubs[0].lang !== 'und'
+        ? selectedSubs[0].lang.toUpperCase()
+        : selectedSubs[0].ext?.toUpperCase() || 'SUB';
+      subHint.textContent = selectedSubs.length === 1
+        ? `Auto-pair: ${firstLang} (.${selectedSubs[0].ext || 'vtt'})`
+        : `Auto-pair: ${selectedSubs.length} subtitles`;
+    } else {
+      subHint.textContent = '';
+    }
+    footer.appendChild(subHint);
 
     const actions = document.createElement('div');
     actions.className = 'card-actions';
+
+    const probeBtn = document.createElement('button');
+    probeBtn.type = 'button';
+    probeBtn.className = 'btn btn-ghost btn-xs';
+    probeBtn.textContent = 'Probe';
+    probeBtn.title = 'Inspect exact quality, codecs & size on Filger server';
+    probeBtn.addEventListener('click', () => {
+      runServerProbe(chosenVariant?.url || item.url, item.headers || {});
+    });
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -546,7 +973,7 @@ function renderCapturedMedia(data) {
     copyBtn.textContent = 'Copy';
     copyBtn.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(item.url);
+        await navigator.clipboard.writeText(chosenVariant?.url || item.url);
         copyBtn.textContent = 'Copied';
         setTimeout(() => (copyBtn.textContent = 'Copy'), 1200);
       } catch {
@@ -558,15 +985,26 @@ function renderCapturedMedia(data) {
     sendBtn.type = 'button';
     sendBtn.className = 'btn btn-primary btn-xs';
     sendBtn.dataset.sendMedia = item.id;
-    sendBtn.textContent = selectedSubIds.size > 0 ? `Send +${selectedSubIds.size}` : 'Send';
+    const btnQLbl = chosenVariant?.height > 0
+      ? (chosenVariant.height >= 2160 ? '4K' : `${chosenVariant.height}p`)
+      : '';
+    sendBtn.dataset.qualityLabel = btnQLbl;
+    const baseTxt = btnQLbl ? `Send ${btnQLbl}` : 'Send';
+    sendBtn.textContent = selectedSubIds.size > 0 ? `${baseTxt} +${selectedSubIds.size}` : baseTxt;
     sendBtn.addEventListener('click', async () => {
-      await handleSendItem(item, sendBtn, true);
+      const targetItem = chosenVariant?.url
+        ? { ...item, url: chosenVariant.url }
+        : chosenVariant?.id
+          ? { ...item, selectedQuality: chosenVariant.id }
+          : item;
+      await handleSendItem(targetItem, sendBtn, true);
     });
 
+    actions.appendChild(probeBtn);
     actions.appendChild(copyBtn);
     actions.appendChild(sendBtn);
-    card.appendChild(info);
-    card.appendChild(actions);
+    footer.appendChild(actions);
+    card.appendChild(footer);
     mediaList.appendChild(card);
   }
 
@@ -671,6 +1109,7 @@ async function handleSendItem(item, btn, pairSubs) {
       targetDir: $('destDir').value.trim() || '/',
       url: item.url,
       engine: resolvedEngine,
+      quality: item.selectedQuality || '',
       filename: customName || (pairSubs ? item.suggestedName || '' : item.filename || ''),
       headers: item.headers || {},
       pageUrl: activeTab?.url || '',
@@ -716,6 +1155,7 @@ $('btnSendPage').addEventListener('click', async () => {
   btn.disabled = true;
   $('btnSendPageText').textContent = 'Sending...';
   const customName = $('optCustomName').checked ? $('customFilename').value.trim() : '';
+  const isAudio = selectedPageQuality === 'audio-mp3' || selectedPageQuality === 'audio-m4a';
   const res = await sendBg({
     type: 'SEND_DOWNLOAD',
     payload: {
@@ -723,20 +1163,30 @@ $('btnSendPage').addEventListener('click', async () => {
       targetDir: $('destDir').value.trim() || '/',
       url: activeTab.url,
       engine: 'ytdlp',
+      quality: selectedPageQuality || 'best',
+      audioOnly: isAudio,
       filename: customName,
       pageUrl: activeTab.url,
       includeCookies: $('optCookies').checked,
-      subtitleTargets: getSelectedSubTargets(),
+      subtitleTargets: isAudio ? [] : getSelectedSubTargets(),
       tabId: activeTab.id,
     },
   });
   btn.disabled = false;
   $('btnSendPageText').textContent = orig;
   if (res.ok) {
-    showToast('Page URL queued in Filger (yt-dlp)!', 'ok');
+    showToast(`Page queued (${shortQualityLabel(selectedPageQuality)}) in Filger!`, 'ok');
   } else {
     showToast(res.error || 'Failed to send page', 'err');
   }
+});
+
+$('btnProbePage').addEventListener('click', () => {
+  if (!activeTab?.url || !/^https?:\/\//i.test(activeTab.url)) {
+    showToast('Active tab is not an HTTP/HTTPS page', 'err');
+    return;
+  }
+  runServerProbe(activeTab.url, {});
 });
 
 $('btnRescan').addEventListener('click', async () => {
@@ -765,6 +1215,15 @@ async function refreshActiveTabMedia() {
   if (res.ok) {
     renderConnectionUI(res.settings);
     renderCapturedMedia(res);
+    // Background-enrich any HLS/DASH stream whose manifest hasn't been parsed yet
+    const hasUnparsed = (res.items || []).some((i) => i.category === 'stream' && !i.manifestParsed);
+    if (hasUnparsed && activeTab?.id) {
+      const enriched = await sendBg({ type: 'ENRICH_TAB_STREAMS', tabId: activeTab.id });
+      if (enriched.ok) {
+        const refreshed = await sendBg({ type: 'GET_TAB_MEDIA', tabId: activeTab.id });
+        if (refreshed.ok) renderCapturedMedia(refreshed);
+      }
+    }
   }
 }
 

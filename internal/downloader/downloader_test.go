@@ -611,3 +611,47 @@ func TestHeaderFormattingForYtdlpAndFFmpeg(t *testing.T) {
 		t.Fatalf("unexpected ffmpeg headers: %q", ffHdrs)
 	}
 }
+
+func TestProbeQualityVariantsAndYtdlpBuilder(t *testing.T) {
+	base, _ := url.Parse("https://cdn.example.com/vod/master.m3u8")
+	hls := `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=4800000,RESOLUTION=1920x1080,FRAME-RATE=60.000,CODECS="avc1.64002a,mp4a.40.2"
+1080p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,FRAME-RATE=30.000,CODECS="avc1.64001f,mp4a.40.2"
+720p/index.m3u8
+`
+	hlsVars := parseHLSVariants(hls, base)
+	if len(hlsVars) != 2 {
+		t.Fatalf("expected 2 HLS variants, got %d", len(hlsVars))
+	}
+	if hlsVars[0].Height != 1080 || hlsVars[0].Width != 1920 || hlsVars[0].Codec != "H.264" || hlsVars[0].AudioCodec != "AAC" {
+		t.Fatalf("unexpected top HLS variant: %+v", hlsVars[0])
+	}
+	if hlsVars[0].URL != "https://cdn.example.com/vod/1080p/index.m3u8" {
+		t.Fatalf("unexpected resolved HLS variant URL: %q", hlsVars[0].URL)
+	}
+
+	mpd := []byte(`<?xml version="1.0"?>
+<MPD><Period><AdaptationSet contentType="video">
+  <Representation id="1" width="3840" height="2160" bandwidth="14200000" frameRate="60" codecs="vp09.00.51.08"/>
+  <Representation id="2" width="1920" height="1080" bandwidth="4600000" frameRate="60000/1001" codecs="avc1.64002a"/>
+</AdaptationSet></Period></MPD>`)
+	dashVars := parseDASHVariants(mpd)
+	if len(dashVars) != 2 || dashVars[0].Height != 2160 || dashVars[0].Codec != "VP9" || dashVars[1].Height != 1080 {
+		t.Fatalf("unexpected DASH variants: %+v", dashVars)
+	}
+
+	presets, best := buildYtdlpQualityPresets([]ytdlpFormatEntry{
+		{Width: 3840, Height: 2160, FPS: 60, TBR: 14000, VCodec: "vp09.00.51", ACodec: "none", Filesize: 600_000_000},
+		{Width: 1920, Height: 1080, FPS: 60, TBR: 4500, VCodec: "avc1.64002a", ACodec: "none", Filesize: 250_000_000},
+		{Width: 1280, Height: 720, FPS: 30, TBR: 2000, VCodec: "avc1.4d401f", ACodec: "mp4a.40.2", Filesize: 130_000_000},
+		{VCodec: "none", ACodec: "mp4a.40.2", ABR: 192, Filesize: 18_000_000},
+	}, 600, 0, 0, 0, 0, "", "")
+
+	if best.Height != 2160 || best.Codec != "VP9" || best.SizeBytes != 618_000_000 {
+		t.Fatalf("unexpected best yt-dlp meta: %+v", best)
+	}
+	if len(presets) < 5 || presets[0].ID != "best" || presets[1].ID != "2160p" || presets[2].ID != "1080p" {
+		t.Fatalf("unexpected yt-dlp presets: %+v", presets)
+	}
+}

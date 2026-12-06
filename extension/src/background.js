@@ -63,6 +63,7 @@ const KNOWN_LANGS = [
 let settingsCache = { ...DEFAULT_SETTINGS };
 let tabMedia = new Map(); // tabId -> { pageUrl, pageTitle, items: [] }
 let reqHeadersCache = new Map(); // requestId -> { Referer, Origin, 'User-Agent', Cookie }
+const manifestEnrichInFlight = new Set();
 let persistTimer = null;
 let readyPromise = null;
 
@@ -594,6 +595,17 @@ async function addCapturedItem(tabId, item) {
       ...enriched,
       id: prev.id,
       size: Math.max(prev.size || 0, enriched.size || 0),
+      quality: enriched.quality || prev.quality || '',
+      width: enriched.width || prev.width || 0,
+      height: enriched.height || prev.height || 0,
+      fps: enriched.fps || prev.fps || 0,
+      bitrateBps: enriched.bitrateBps || prev.bitrateBps || 0,
+      videoCodec: enriched.videoCodec || prev.videoCodec || '',
+      audioCodec: enriched.audioCodec || prev.audioCodec || '',
+      durationSec: enriched.durationSec || prev.durationSec || 0,
+      estSizeBytes: enriched.estSizeBytes || prev.estSizeBytes || 0,
+      variants: Array.isArray(prev.variants) && prev.variants.length > 0 ? prev.variants : (enriched.variants || []),
+      manifestParsed: !!prev.manifestParsed,
       headers: { ...(prev.headers || {}), ...(enriched.headers || {}) },
     };
   } else {
@@ -603,8 +615,267 @@ async function addCapturedItem(tabId, item) {
     }
   }
 
+  const savedItem = existingIdx >= 0 ? bucket.items[existingIdx] : bucket.items[0];
   schedulePersistTabs();
   updateTabBadge(tabId);
+
+  if (savedItem && savedItem.category === 'stream' && !savedItem.manifestParsed) {
+    enrichStreamManifest(tabId, savedItem.id).catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight HLS (.m3u8) & DASH (.mpd) Quality Metadata Parser
+// ---------------------------------------------------------------------------
+
+function friendlyCodecName(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'none') return '';
+  if (s.startsWith('avc1') || s.startsWith('h264') || s.includes('avc')) return 'H.264';
+  if (s.startsWith('hev1') || s.startsWith('hvc1') || s.startsWith('hevc') || s.includes('h265')) return 'HEVC';
+  if (s.startsWith('vp09') || s.startsWith('vp9')) return 'VP9';
+  if (s.startsWith('vp08') || s.startsWith('vp8')) return 'VP8';
+  if (s.startsWith('av01') || s.startsWith('av1')) return 'AV1';
+  if (s.startsWith('mp4a') || s.startsWith('aac')) return 'AAC';
+  if (s.startsWith('opus')) return 'Opus';
+  if (s.startsWith('vorbis')) return 'Vorbis';
+  if (s.startsWith('mp3')) return 'MP3';
+  if (s.startsWith('ac-3') || s.startsWith('ec-3') || s.startsWith('ac3')) return 'AC3';
+  return s.split('.')[0].toUpperCase();
+}
+
+function parseCodecPair(codecsAttr) {
+  let videoCodec = '';
+  let audioCodec = '';
+  for (const part of String(codecsAttr || '').split(',')) {
+    const name = friendlyCodecName(part);
+    if (!name) continue;
+    if (['H.264', 'HEVC', 'VP9', 'VP8', 'AV1'].includes(name)) {
+      if (!videoCodec) videoCodec = name;
+    } else if (['AAC', 'Opus', 'Vorbis', 'MP3', 'AC3'].includes(name)) {
+      if (!audioCodec) audioCodec = name;
+    }
+  }
+  return { videoCodec, audioCodec };
+}
+
+function parseIsoDurationSec(iso) {
+  const m = String(iso || '').match(/PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?/i);
+  if (!m) return 0;
+  return (parseFloat(m[1] || '0') * 3600) + (parseFloat(m[2] || '0') * 60) + parseFloat(m[3] || '0');
+}
+
+function parseFrameRate(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (s.includes('/')) {
+    const [a, b] = s.split('/').map(Number);
+    if (a > 0 && b > 0 && a / b <= 240) return Math.round((a / b) * 100) / 100;
+    return 0;
+  }
+  const n = parseFloat(s);
+  return n > 0 && n <= 240 ? Math.round(n * 100) / 100 : 0;
+}
+
+function formatQualityBadge(height, fps) {
+  if (!height || height <= 0) return '';
+  const base = height >= 2160 ? '4K' : `${height}p`;
+  return fps >= 50 ? `${base} · ${Math.round(fps)}fps` : base;
+}
+
+function parseHlsPlaylistMetadata(text, baseUrl) {
+  const lines = String(text || '').split(/\r?\n/);
+  const variants = [];
+  let durationSec = 0;
+  let pending = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith('#EXTINF:')) {
+      const val = parseFloat(line.slice(8).split(',')[0]);
+      if (val > 0) durationSec += val;
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      const attrStr = line.slice('#EXT-X-STREAM-INF:'.length);
+      const attrs = {};
+      const re = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+      let m;
+      while ((m = re.exec(attrStr)) !== null) {
+        attrs[m[1]] = m[3] !== undefined ? m[3] : (m[4] || '');
+      }
+      let width = 0;
+      let height = 0;
+      if (attrs.RESOLUTION && attrs.RESOLUTION.includes('x')) {
+        const [w, h] = attrs.RESOLUTION.toLowerCase().split('x').map((v) => parseInt(v, 10) || 0);
+        width = w;
+        height = h;
+      }
+      const bitrateBps = parseInt(attrs['AVERAGE-BANDWIDTH'] || attrs.BANDWIDTH || '0', 10) || 0;
+      const fps = parseFrameRate(attrs['FRAME-RATE']);
+      const { videoCodec, audioCodec } = parseCodecPair(attrs.CODECS);
+      const label = height > 0
+        ? `${height >= 2160 ? '4K 2160p' : `${height}p`}${fps >= 50 ? ` · ${Math.round(fps)}fps` : ''}`
+        : bitrateBps > 0
+          ? `${(bitrateBps / 1e6).toFixed(1)} Mbps`
+          : 'Stream';
+
+      pending = {
+        id: height > 0 ? `${height}p` : `v${variants.length + 1}`,
+        label,
+        width,
+        height,
+        fps,
+        bitrateBps,
+        codec: videoCodec,
+        audioCodec,
+        url: '',
+      };
+      continue;
+    }
+
+    if (line.startsWith('#')) continue;
+    if (pending) {
+      try {
+        pending.url = new URL(line, baseUrl).href;
+      } catch {
+        pending.url = line;
+      }
+      variants.push(pending);
+      pending = null;
+    }
+  }
+
+  variants.sort((a, b) => (b.height - a.height) || (b.bitrateBps - a.bitrateBps));
+  // Deduplicate identical height + nearly identical bitrate variants
+  const deduped = [];
+  const seen = new Set();
+  for (const v of variants) {
+    const k = `${v.height}-${Math.round(v.bitrateBps / 150000)}-${v.codec}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    deduped.push(v);
+  }
+  return { variants: deduped, durationSec: Math.round(durationSec) };
+}
+
+function parseDashManifestMetadata(text) {
+  const str = String(text || '');
+  const durMatch = str.match(/mediaPresentationDuration="([^"]+)"/i);
+  const durationSec = durMatch ? Math.round(parseIsoDurationSec(durMatch[1])) : 0;
+  const variants = [];
+  const seen = new Set();
+  const repRe = /<Representation\b([^>]+)>/gi;
+  let m;
+  while ((m = repRe.exec(str)) !== null) {
+    const attrs = m[1];
+    const getAttr = (name) => {
+      const am = attrs.match(new RegExp(`${name}="([^"]*)"`, 'i'));
+      return am ? am[1] : '';
+    };
+    const height = parseInt(getAttr('height'), 10) || 0;
+    const width = parseInt(getAttr('width'), 10) || 0;
+    if (height <= 0) continue;
+    const bitrateBps = parseInt(getAttr('bandwidth'), 10) || 0;
+    const fps = parseFrameRate(getAttr('frameRate'));
+    const { videoCodec, audioCodec } = parseCodecPair(getAttr('codecs'));
+    const k = `${height}-${Math.round(bitrateBps / 150000)}-${videoCodec}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    variants.push({
+      id: `${height}p`,
+      label: `${height >= 2160 ? '4K 2160p' : `${height}p`}${fps >= 50 ? ` · ${Math.round(fps)}fps` : ''}`,
+      width,
+      height,
+      fps,
+      bitrateBps,
+      codec: videoCodec,
+      audioCodec,
+      sizeBytes: durationSec > 0 && bitrateBps > 0 ? Math.round((durationSec * bitrateBps) / 8) : 0,
+      url: '',
+    });
+  }
+  variants.sort((a, b) => (b.height - a.height) || (b.bitrateBps - a.bitrateBps));
+  return { variants, durationSec };
+}
+
+async function enrichStreamManifest(tabId, itemId) {
+  await ensureReady();
+  const bucket = tabMedia.get(tabId);
+  if (!bucket) return;
+  const idx = bucket.items.findIndex((it) => it.id === itemId);
+  if (idx < 0) return;
+  const item = bucket.items[idx];
+  if (!item || item.manifestParsed || (item.format !== 'HLS' && item.format !== 'DASH')) return;
+  if (manifestEnrichInFlight.has(item.key)) return;
+  manifestEnrichInFlight.add(item.key);
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5500);
+    const resp = await fetch(item.url, {
+      method: 'GET',
+      credentials: 'include',
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return;
+    const text = (await resp.text()).slice(0, 512 * 1024);
+    const parsed = item.format === 'HLS' || text.includes('#EXTM3U')
+      ? parseHlsPlaylistMetadata(text, resp.url || item.url)
+      : parseDashManifestMetadata(text);
+
+    // If HLS master playlist has variants, optionally inspect first variant playlist for total duration
+    let durationSec = parsed.durationSec || 0;
+    if (item.format === 'HLS' && durationSec <= 0 && parsed.variants.length > 0 && parsed.variants[0].url) {
+      try {
+        const c2 = new AbortController();
+        const t2 = setTimeout(() => c2.abort(), 3500);
+        const r2 = await fetch(parsed.variants[0].url, { credentials: 'include', signal: c2.signal });
+        clearTimeout(t2);
+        if (r2.ok) {
+          const subText = (await r2.text()).slice(0, 512 * 1024);
+          durationSec = parseHlsPlaylistMetadata(subText, r2.url || parsed.variants[0].url).durationSec || 0;
+        }
+      } catch {
+        // ignore secondary duration fetch errors
+      }
+    }
+
+    const variants = (parsed.variants || []).map((v) => ({
+      ...v,
+      sizeBytes: v.sizeBytes || (durationSec > 0 && v.bitrateBps > 0 ? Math.round((durationSec * v.bitrateBps) / 8) : 0),
+    }));
+    const top = variants[0] || null;
+
+    const latestBucket = tabMedia.get(tabId);
+    if (!latestBucket) return;
+    const latestIdx = latestBucket.items.findIndex((it) => it.id === itemId);
+    if (latestIdx < 0) return;
+    const cur = latestBucket.items[latestIdx];
+    latestBucket.items[latestIdx] = {
+      ...cur,
+      manifestParsed: true,
+      variants,
+      durationSec: durationSec || cur.durationSec || 0,
+      width: top?.width || cur.width || 0,
+      height: top?.height || cur.height || 0,
+      fps: top?.fps || cur.fps || 0,
+      bitrateBps: top?.bitrateBps || cur.bitrateBps || 0,
+      videoCodec: top?.codec || cur.videoCodec || '',
+      audioCodec: top?.audioCodec || cur.audioCodec || '',
+      estSizeBytes: top?.sizeBytes || cur.estSizeBytes || 0,
+      quality: top ? (formatQualityBadge(top.height, top.fps) || cur.quality) : cur.quality,
+    };
+    schedulePersistTabs();
+  } catch {
+    // Manifest might require different CORS/headers; user can still use Server Probe
+  } finally {
+    manifestEnrichInFlight.delete(item.key);
+  }
 }
 
 async function updateTabBadge(tabId) {
@@ -909,6 +1180,10 @@ async function sendDownloadToFilger(payload) {
     filename: payload.filename || '',
     headers,
   };
+  if (payload.quality) body.quality = String(payload.quality);
+  if (payload.audioOnly) body.audioOnly = true;
+  if (payload.subtitleLangs) body.subtitleLangs = String(payload.subtitleLangs);
+  if (payload.subtitleAuto) body.subtitleAuto = true;
 
   if (Array.isArray(payload.subtitleTargets) && payload.subtitleTargets.length > 0) {
     body.subtitleTargets = payload.subtitleTargets.map((s) => ({
@@ -1181,6 +1456,31 @@ async function handleMessage(msg, sender) {
         tabId: msg.payload?.tabId ?? sender?.tab?.id,
       });
       return { result: res };
+    }
+
+    case 'PROBE_URL': {
+      const includeCookies = msg.includeCookies ?? settingsCache.includeCookies;
+      const headers = buildSafeRequestHeaders(msg.headers, msg.pageUrl, includeCookies);
+      const res = await filgerFetch('/api/v1/downloads/probe', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: msg.url,
+          headers,
+        }),
+      });
+      return { probe: res?.probe || null };
+    }
+
+    case 'ENRICH_TAB_STREAMS': {
+      const tabId = typeof msg.tabId === 'number' ? msg.tabId : sender?.tab?.id;
+      const bucket = typeof tabId === 'number' ? tabMedia.get(tabId) : null;
+      if (bucket) {
+        const targets = bucket.items
+          .filter((i) => i.category === 'stream' && !i.manifestParsed)
+          .slice(0, 4);
+        await Promise.all(targets.map((it) => enrichStreamManifest(tabId, it.id)));
+      }
+      return { items: bucket ? bucket.items : [] };
     }
 
     case 'GET_QUEUE': {

@@ -352,7 +352,11 @@
     if (!badge) return;
     if (res?.ok && Array.isArray(res.items)) {
       const n = res.items.length;
-      badge.textContent = String(n);
+      const topItem = res.items.find((i) => i.category !== 'subtitle' && (i.quality || i.height > 0));
+      const qTag = topItem
+        ? (topItem.height >= 2160 ? '4K' : topItem.height > 0 ? `${topItem.height}p` : topItem.quality)
+        : '';
+      badge.textContent = qTag ? `${qTag} · ${n}` : String(n);
       badge.style.display = n > 0 ? 'inline-block' : 'none';
     }
   }
