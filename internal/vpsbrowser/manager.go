@@ -124,6 +124,14 @@ type browserSession struct {
 	mediaMu  sync.Mutex
 	reqCache map[string]*reqMeta
 	items    []CapturedMedia
+
+	hostMu    sync.Mutex
+	hostCache map[string]hostCacheEntry
+}
+
+type hostCacheEntry struct {
+	allowed bool
+	exp     time.Time
 }
 
 func NewManager(cfg ManagerConfig) *Manager {
@@ -308,9 +316,13 @@ func (m *Manager) Navigate(ctx context.Context, userID string, isAdmin bool, raw
 			return nil, err
 		}
 	case "reload":
-		if _, err := sess.cdp.Call(ctx, sess.mainSessionID, "Page.reload", map[string]any{"ignoreCache": false}); err != nil {
-			return nil, err
-		}
+		_, mainSID := sess.getMainIDs()
+		go func(sid string) {
+			nctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			_, _ = sess.cdp.Call(nctx, sid, "Page.reload", map[string]any{"ignoreCache": false})
+		}(mainSID)
+		go sess.captureFallbackFrameAfter(1200 * time.Millisecond)
 	default:
 		target := strings.TrimSpace(rawURL)
 		if target == "" {
@@ -324,13 +336,11 @@ func (m *Manager) Navigate(ctx context.Context, userID string, isAdmin bool, raw
 			return nil, err
 		}
 		sess.clearMedia()
-		if _, err := sess.cdp.Call(ctx, sess.mainSessionID, "Page.navigate", map[string]any{"url": u.String()}); err != nil {
-			return nil, err
-		}
 		sess.mu.Lock()
 		sess.pageURL = u.String()
 		sess.mu.Unlock()
-		go sess.captureFallbackFrameAfter(1200 * time.Millisecond)
+		_, mainSID := sess.getMainIDs()
+		go sess.navigateAsync(mainSID, u.String())
 	}
 
 	info := sess.info(m.cfg.IdleTimeout)
@@ -613,6 +623,7 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		frameNotify:  make(chan struct{}),
 		reqCache:     make(map[string]*reqMeta),
 		items:        make([]CapturedMedia, 0, 16),
+		hostCache:    make(map[string]hostCacheEntry),
 	}
 
 	cdp, err := dialCDP(ctx, wsURL, sess.handleCDPEvent)
@@ -819,13 +830,25 @@ func (s *browserSession) initializeTargets(ctx context.Context, startURL string)
 		"everyNthFrame": 1,
 	})
 
+	// Navigate asynchronously so slow streaming websites never block browser startup
+	// or tear down the VPS Browser session on a 15s HTTP/TLS commit delay.
 	if startURL != "" {
-		if _, err := s.cdp.Call(initCtx, mainSID, "Page.navigate", map[string]any{"url": startURL}); err != nil {
-			return fmt.Errorf("Page.navigate: %w", err)
-		}
+		go s.navigateAsync(mainSID, startURL)
+	} else {
+		go s.captureFallbackFrameAfter(800 * time.Millisecond)
 	}
-	go s.captureFallbackFrameAfter(1200 * time.Millisecond)
 	return nil
+}
+
+func (s *browserSession) navigateAsync(mainSID, targetURL string) {
+	if mainSID == "" || targetURL == "" {
+		return
+	}
+	nctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, _ = s.cdp.Call(nctx, mainSID, "Page.navigate", map[string]any{"url": targetURL})
+	go s.captureFallbackFrameAfter(800 * time.Millisecond)
+	go s.captureFallbackFrameAfter(2800 * time.Millisecond)
 }
 
 func (s *browserSession) getMainIDs() (targetID, sessionID string) {
@@ -1013,7 +1036,7 @@ func (s *browserSession) handleCDPEvent(sessionID, method string, raw json.RawMe
 }
 
 func (s *browserSession) handleDocumentFetchGuard(sessionID, requestID, rawURL string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	allow := false
@@ -1021,8 +1044,28 @@ func (s *browserSession) handleDocumentFetchGuard(sessionID, requestID, rawURL s
 	if low == "about:blank" || strings.HasPrefix(low, "about:") || strings.HasPrefix(low, "data:") || strings.HasPrefix(low, "blob:") {
 		allow = true
 	} else if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
-		if _, err := downloader.ValidateURL(ctx, rawURL, s.allowPrivate); err == nil {
-			allow = true
+		if u, err := url.Parse(rawURL); err == nil {
+			host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+			cached, hit := false, false
+			if host != "" {
+				s.hostMu.Lock()
+				if ent, ok := s.hostCache[host]; ok && time.Now().Before(ent.exp) {
+					cached = ent.allowed
+					hit = true
+				}
+				s.hostMu.Unlock()
+			}
+			if hit {
+				allow = cached
+			} else {
+				_, verr := downloader.ValidateURL(ctx, rawURL, s.allowPrivate)
+				allow = verr == nil
+				if host != "" {
+					s.hostMu.Lock()
+					s.hostCache[host] = hostCacheEntry{allowed: allow, exp: time.Now().Add(5 * time.Minute)}
+					s.hostMu.Unlock()
+				}
+			}
 		}
 	}
 
