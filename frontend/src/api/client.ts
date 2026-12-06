@@ -1,4 +1,5 @@
 import type {
+  ArchiveInfo,
   AuditEntry,
   BackgroundJob,
   FileEntry,
@@ -205,15 +206,51 @@ export const api = {
     }).catch(() => {}),
 
   // Archive & Jobs
+  archiveList: (mount: string, path: string, password = '') =>
+    apiFetch<{ archive: ArchiveInfo }>('/api/v1/archive/list', {
+      method: 'POST',
+      body: JSON.stringify({ mount, path, password }),
+    }),
+  archiveEntryBlob: async (
+    mount: string,
+    path: string,
+    entry: string,
+    mode: 'download' | 'preview' | 'text' = 'download',
+    password = '',
+  ): Promise<{ blob: Blob; contentType: string }> => {
+    const res = await fetch('/api/v1/archive/entry', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Filger-CSRF': getCsrfToken(),
+      },
+      body: JSON.stringify({ mount, path, entry, mode, password }),
+    });
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return {
+      blob: await res.blob(),
+      contentType: res.headers.get('Content-Type') || 'application/octet-stream',
+    };
+  },
   compress: (mount: string, paths: string[], targetDir: string, archiveName: string) =>
     apiFetch<{ job: BackgroundJob }>('/api/v1/archive/compress', {
       method: 'POST',
       body: JSON.stringify({ mount, paths, targetDir, archiveName }),
     }),
-  extract: (mount: string, path: string, targetDir: string, subfolder = false) =>
+  extract: (mount: string, path: string, targetDir: string, subfolder = false, password = '') =>
     apiFetch<{ job: BackgroundJob }>('/api/v1/archive/extract', {
       method: 'POST',
-      body: JSON.stringify({ mount, path, targetDir, subfolder }),
+      body: JSON.stringify({ mount, path, targetDir, subfolder, password }),
     }),
   listJobs: () => apiFetch<{ jobs: BackgroundJob[] }>('/api/v1/jobs'),
 
@@ -300,6 +337,42 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key, quality }),
     }).catch(() => {}),
+  publicShareArchiveList: (token: string, path: string, password = '') =>
+    apiFetch<{ archive: ArchiveInfo }>(
+      `/api/v1/public/shares/${encodeURIComponent(token)}/archive/list`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ path, password }),
+      },
+    ),
+  publicShareArchiveEntryBlob: async (
+    token: string,
+    path: string,
+    entry: string,
+    mode: 'download' | 'preview' | 'text' = 'download',
+    password = '',
+  ): Promise<{ blob: Blob; contentType: string }> => {
+    const res = await fetch(`/api/v1/public/shares/${encodeURIComponent(token)}/archive/entry`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, entry, mode, password }),
+    });
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return {
+      blob: await res.blob(),
+      contentType: res.headers.get('Content-Type') || 'application/octet-stream',
+    };
+  },
 
   // Admin
   adminListMounts: () => apiFetch<{ mounts: Mount[] }>('/api/v1/admin/mounts'),

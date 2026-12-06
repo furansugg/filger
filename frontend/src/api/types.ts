@@ -67,6 +67,30 @@ export interface TreeNode {
   hasChildren: boolean;
 }
 
+export interface ArchiveEntry {
+  path: string;
+  name: string;
+  isDir: boolean;
+  size: number;
+  compressedSize: number;
+  modTime?: string;
+  encrypted?: boolean;
+  ext: string;
+  category: FileCategory;
+}
+
+export interface ArchiveInfo {
+  format: string;
+  archiveSize: number;
+  fileCount: number;
+  dirCount: number;
+  totalUncompressed: number;
+  totalCompressed: number;
+  truncated: boolean;
+  passwordProtected: boolean;
+  entries: ArchiveEntry[];
+}
+
 export interface TextFileContent {
   path: string;
   name: string;

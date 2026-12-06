@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { FileEntry, PermissionSet } from '../../api/types';
 import { formatBytes } from '../../utils/format';
+import { isSupportedArchiveName } from '../preview/ArchivePreview';
 
 export interface ContextMenuState {
   x: number;
@@ -60,7 +61,7 @@ export function ContextMenu({
   const { entry } = menu;
   const isEditable =
     !entry.isDir && ['code', 'text', 'subtitle'].includes(entry.category);
-  const isZip = !entry.isDir && entry.ext.toLowerCase() === '.zip';
+  const isExtractable = !entry.isDir && isSupportedArchiveName(entry.name);
 
   const run = (fn: () => void) => {
     onClose();
@@ -126,7 +127,7 @@ export function ContextMenu({
                 Rename
               </button>
             )}
-            {isZip && permissions.extract && permissions.write && (
+            {isExtractable && permissions.extract && permissions.write && (
               <button
                 onClick={() => run(() => onExtract(entry))}
                 className="h-11 rounded-xl bg-[var(--bg-main)] border border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-semibold flex items-center justify-center gap-2"
@@ -277,7 +278,7 @@ export function ContextMenu({
           </button>
         )}
 
-        {isZip && permissions.extract && permissions.write && (
+        {isExtractable && permissions.extract && permissions.write && (
           <button
             onClick={() => run(() => onExtract(entry))}
             className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"

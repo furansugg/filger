@@ -217,10 +217,10 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     }
   };
 
-  const handleExtract = async (entry: FileEntry) => {
+  const handleExtract = async (entry: FileEntry, password?: string) => {
     if (!currentMount) return;
     try {
-      await api.extract(currentMount, entry.path, currentPath, true);
+      await api.extract(currentMount, entry.path, currentPath, true, password || '');
       pushToast('Extraction started', 'info', entry.name);
     } catch (err) {
       pushToast('Extract failed', 'error', err instanceof Error ? err.message : '');
@@ -442,10 +442,12 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         mountId={currentMount}
         entry={previewEntry}
         siblings={entries}
+        canExtract={permissions.extract && permissions.write}
         onClose={() => setPreviewEntry(null)}
         onSelectEntry={(next) => setPreviewEntry(next)}
         onOpenEditor={(e) => setEditorEntry(e)}
         onShare={permissions.share ? (e) => setShareEntry(e) : undefined}
+        onExtract={handleExtract}
       />
 
       <CodeEditorModal

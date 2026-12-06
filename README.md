@@ -50,7 +50,7 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
 - **Multi-Root Virtual Mounts**: Register explicit host directories as named virtual mounts (e.g., `Media`, `Projects`, `Documents`) with optional read-only flags—never exposing the rest of the OS filesystem.
 - **Desktop OS Interactions**: List & Grid views, breadcrumb address bar, multi-select (`Ctrl`/`Shift`), drag-and-drop file & folder upload, clipboard (`Copy` / `Cut` / `Paste` including cross-drive moves), inline rename, folder/file creation, instant recursive search (`Ctrl+K`), and Inspector detail panel.
 - **Resumable 16 MB Chunked Uploads**: Uploads large files reliably over unstable mobile networks and stays safely below Cloudflare Tunnel's 100 MB per-request body limit.
-- **Streaming ZIP Download & Safe Extract**: Compress multi-file selections directly into an HTTP stream without creating temporary archive files on disk, and extract `.zip` archives with built-in Zip Slip & Zip Bomb protection.
+- **Archive Preview, Streaming ZIP & Multi-Format Extract**: Browse inside `.zip`, `.rar` (RAR4/RAR5 + password), `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives directly in the browser (folder navigation, search, inline file preview, and single-file download without full extraction), stream multi-file selections as zero-temp-file ZIP downloads, and extract archives with Zip Slip & Archive Bomb protection.
 - **Recycle Bin (Soft Delete & Restore)**: Move items to an isolated Recycle Bin with original path metadata, one-click restore, individual purge, or empty-trash actions.
 - **Live Background Jobs**: Track long-running compress/extract operations in real time via Server-Sent Events (`/api/v1/events`).
 
@@ -67,7 +67,7 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
 
 ### Integrated CodeMirror 6 Editor & Previews
 - **Built-in Code & Config Editor**: Edit source code, Markdown, JSON, YAML, HTML, CSS, Python, JavaScript/TypeScript, and plain text directly in the browser with syntax highlighting, line numbers, `Ctrl+S` save, and **ETag optimistic locking** to prevent accidental overwrites.
-- **Rich File Previews**: Instant Lightbox image viewer with cached JPEG thumbnails, HTML5 audio player, embedded PDF viewer, and video modal.
+- **Rich File Previews**: Instant Lightbox image viewer with cached JPEG thumbnails, HTML5 audio player, embedded PDF viewer, interactive multi-format Archive Viewer (`.zip`/`.rar`/`.7z`/`.tar.gz`), and adaptive video modal.
 
 ### Multi-User RBAC, Public Sharing & Audit Trail
 - **Role-Based Access Control**: Create `admin` and `user` accounts with Argon2id password hashing and per-mount, per-subfolder permissions (`read`, `write`, `delete`, `share`) resolved via **longest-prefix matching**.
@@ -450,7 +450,7 @@ Filger exposes a clean JSON + streaming REST API under `/api/v1`. All mutating a
 | **Mounts & Filesystem** | `GET /api/v1/mounts` · `GET /api/v1/fs/list` · `GET /api/v1/fs/tree` · `GET /api/v1/fs/stat` · `GET /api/v1/fs/search` · `GET /api/v1/fs/raw` · `GET /api/v1/fs/thumb` · `GET/PUT /api/v1/fs/text` · `POST /api/v1/fs/{mkdir,touch,rename,copy,move,download-zip}` |
 | **Chunked Uploads** | `POST /api/v1/fs/upload` · `POST /api/v1/fs/upload/init` · `PATCH /api/v1/fs/upload/{id}` · `POST /api/v1/fs/upload/{id}/complete` · `DELETE /api/v1/fs/upload/{id}` |
 | **Adaptive Video** | `GET /api/v1/media/video/info` · `GET /api/v1/media/video/trickplay` · `GET /api/v1/media/video/trickplay/{key}/sprite.jpg` · `GET /api/v1/media/video/subtitles` · `GET /api/v1/media/video/hls/{quality}/index.m3u8` · `GET /api/v1/media/video/hls/{quality}/{seg}` · `POST /api/v1/media/video/stop` |
-| **Archives & Trash** | `POST /api/v1/archive/compress` · `POST /api/v1/archive/extract` · `GET/DELETE /api/v1/trash/` · `POST /api/v1/trash/{move,restore}` · `DELETE /api/v1/trash/{id}` |
+| **Archives & Trash** | `POST /api/v1/archive/list` · `POST /api/v1/archive/entry` · `POST /api/v1/archive/compress` · `POST /api/v1/archive/extract` · `GET/DELETE /api/v1/trash/` · `POST /api/v1/trash/{move,restore}` · `DELETE /api/v1/trash/{id}` |
 | **Shares & Jobs** | `GET/POST /api/v1/shares/` · `DELETE /api/v1/shares/{id}` · `GET /api/v1/jobs` · `GET /api/v1/events` *(SSE)* |
 | **Public Shares** | `GET /api/v1/public/shares/{token}/` · `POST .../unlock` · `GET .../{list,raw,thumb,zip}` · `GET .../video/{info,trickplay,subtitles,hls/...}` |
 | **Admin Console** | `GET/POST/PUT/DELETE /api/v1/admin/mounts` · `.../users` · `.../permissions` · `GET /api/v1/admin/audit-logs` · `GET /api/v1/admin/network-info` |

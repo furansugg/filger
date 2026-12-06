@@ -484,6 +484,52 @@ func (s *Server) handlePublicShareVideoStop(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
 }
 
+func (s *Server) handlePublicShareArchiveList(w http.ResponseWriter, r *http.Request) {
+	sh, m, code, err := s.resolvePublicShare(r, true)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	var body struct {
+		Path     string `json:"path"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	absPath, _, err := s.resolveShareTargetPath(m, sh, body.Path)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveArchiveList(w, r, absPath, body.Password)
+}
+
+func (s *Server) handlePublicShareArchiveEntry(w http.ResponseWriter, r *http.Request) {
+	sh, m, code, err := s.resolvePublicShare(r, true)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	var body struct {
+		Path     string `json:"path"`
+		Entry    string `json:"entry"`
+		Password string `json:"password"`
+		Mode     string `json:"mode"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	absPath, _, err := s.resolveShareTargetPath(m, sh, body.Path)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveArchiveEntry(w, r, absPath, body.Entry, body.Password, body.Mode)
+}
+
 func (s *Server) handlePublicShareHLSSegment(w http.ResponseWriter, r *http.Request) {
 	sh, m, code, err := s.resolvePublicShare(r, true)
 	if err != nil {

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -182,6 +185,173 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"purged": n})
 }
 
+func (s *Server) handleArchiveList(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mount    string `json:"mount"`
+		Path     string `json:"path"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m, ps, code, err := s.resolveMountAndPerm(r, body.Mount, body.Path)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	if !ps.Read {
+		writeError(w, http.StatusForbidden, "read permission denied")
+		return
+	}
+	absPath, _, err := filgerfs.ResolveSafePath(m.RootPath, body.Path, m.FollowSymlinks)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveArchiveList(w, r, absPath, body.Password)
+}
+
+func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mount    string `json:"mount"`
+		Path     string `json:"path"`
+		Entry    string `json:"entry"`
+		Password string `json:"password"`
+		Mode     string `json:"mode"` // "download" | "preview" | "text"
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m, ps, code, err := s.resolveMountAndPerm(r, body.Mount, body.Path)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	if !ps.Read {
+		writeError(w, http.StatusForbidden, "read permission denied")
+		return
+	}
+	absPath, _, err := filgerfs.ResolveSafePath(m.RootPath, body.Path, m.FollowSymlinks)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveArchiveEntry(w, r, absPath, body.Entry, body.Password, body.Mode)
+}
+
+func serveArchiveList(w http.ResponseWriter, r *http.Request, absPath, password string) {
+	info, err := archive.InspectArchive(r.Context(), absPath, password)
+	if err != nil {
+		switch {
+		case errors.Is(err, archive.ErrPasswordRequired):
+			writeJSON(w, http.StatusLocked, map[string]any{
+				"error":            "Archive is password-protected; enter the correct password to view contents",
+				"passwordRequired": true,
+			})
+		case errors.Is(err, archive.ErrUnsupportedArchive):
+			writeError(w, http.StatusUnsupportedMediaType, "Unsupported archive format (supported: .zip, .rar, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz)")
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"archive": info})
+}
+
+func serveArchiveEntry(w http.ResponseWriter, r *http.Request, absPath, entryPath, password, mode string) {
+	if strings.TrimSpace(entryPath) == "" {
+		writeError(w, http.StatusBadRequest, "entry path is required")
+		return
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = "download"
+	}
+
+	rc, entry, err := archive.OpenEntry(r.Context(), absPath, entryPath, password)
+	if err != nil {
+		switch {
+		case errors.Is(err, archive.ErrPasswordRequired):
+			writeJSON(w, http.StatusLocked, map[string]any{
+				"error":            "Archive password required or incorrect",
+				"passwordRequired": true,
+			})
+		case errors.Is(err, archive.ErrEntryEncrypted):
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+		case errors.Is(err, archive.ErrEntryNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, archive.ErrEntryIsDir):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	defer rc.Close()
+
+	maxBytes := int64(archive.MaxEntryStreamBytes)
+	if mode == "text" {
+		maxBytes = int64(archive.MaxTextPreviewBytes)
+	}
+	if entry.Size > maxBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("entry exceeds preview/stream safety limit (%d MB)", maxBytes/(1024*1024)))
+		return
+	}
+
+	// Probe first chunk before sending 200 OK so encrypted RAR/7z data-level password errors
+	// still return clean JSON 423 Locked instead of a truncated 200 stream.
+	head := make([]byte, 4096)
+	n, readErr := io.ReadFull(rc, head)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		msg := strings.ToLower(readErr.Error())
+		if strings.Contains(msg, "password") || strings.Contains(msg, "encrypt") || strings.Contains(msg, "decrypt") || strings.Contains(msg, "checksum") {
+			writeJSON(w, http.StatusLocked, map[string]any{
+				"error":            "Archive password required or incorrect",
+				"passwordRequired": true,
+			})
+			return
+		}
+		writeError(w, http.StatusBadRequest, readErr.Error())
+		return
+	}
+	head = head[:n]
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+
+	if mode == "text" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	} else {
+		mt := filgerfs.DetectMime(entry.Name, false)
+		w.Header().Set("Content-Type", mt)
+		if mode == "download" || filgerfs.IsDangerousInlineExt(entry.Ext) {
+			disp := mime.FormatMediaType("attachment", map[string]string{"filename": entry.Name})
+			if disp == "" {
+				disp = fmt.Sprintf(`attachment; filename="%s"`, url.PathEscape(entry.Name))
+			}
+			w.Header().Set("Content-Disposition", disp)
+		} else {
+			disp := mime.FormatMediaType("inline", map[string]string{"filename": entry.Name})
+			if disp != "" {
+				w.Header().Set("Content-Disposition", disp)
+			}
+		}
+	}
+
+	w.WriteHeader(http.StatusOK)
+	if len(head) > 0 {
+		_, _ = w.Write(head)
+	}
+	if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		rem := maxBytes - int64(len(head))
+		if rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(rc, rem))
+		}
+	}
+}
+
 func (s *Server) handleArchiveCompress(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Mount       string   `json:"mount"`
@@ -256,6 +426,7 @@ func (s *Server) handleArchiveExtract(w http.ResponseWriter, r *http.Request) {
 		Path      string `json:"path"`
 		TargetDir string `json:"targetDir"`
 		Subfolder bool   `json:"subfolder"`
+		Password  string `json:"password"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -265,7 +436,7 @@ func (s *Server) handleArchiveExtract(w http.ResponseWriter, r *http.Request) {
 		body.TargetDir = path.Dir(body.Path)
 	}
 	if body.Subfolder {
-		stem := strings.TrimSuffix(path.Base(body.Path), path.Ext(body.Path))
+		stem := archive.TrimArchiveStem(path.Base(body.Path))
 		if stem != "" {
 			body.TargetDir = path.Join(body.TargetDir, stem)
 		}
@@ -302,7 +473,7 @@ func (s *Server) handleArchiveExtract(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		count, eerr := archive.ExtractZip(ctx, m.RootPath, body.Path, body.TargetDir, m.FollowSymlinks, limits, func(done, total int) {
+		count, eerr := archive.ExtractArchive(ctx, m.RootPath, body.Path, body.TargetDir, body.Password, m.FollowSymlinks, limits, func(done, total int) {
 			pct := (done * 100) / max(1, total)
 			s.jobs.UpdateProgress(job.ID, pct, fmt.Sprintf("%d / %d entries", done, total))
 		})

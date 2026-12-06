@@ -76,7 +76,7 @@ func DetectCategory(isDir bool, ext, mimeType string) string {
 		return "audio"
 	case ".pdf":
 		return "pdf"
-	case ".zip", ".tar", ".gz", ".tgz", ".rar", ".7z", ".bz2", ".xz":
+	case ".zip", ".tar", ".gz", ".tgz", ".tbz2", ".txz", ".rar", ".7z", ".bz2", ".xz":
 		return "archive"
 	case ".srt", ".vtt", ".ass", ".ssa":
 		return "subtitle"

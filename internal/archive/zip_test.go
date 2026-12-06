@@ -1,9 +1,12 @@
 package archive
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +76,95 @@ func TestCompressAndExtractRoundTrip(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(root, "extracted", "src", "sub", "b.txt"))
 	if err != nil || string(raw) != "beta" {
 		t.Fatalf("round-trip content mismatch: err=%v raw=%q", err, string(raw))
+	}
+}
+
+func TestInspectOpenAndExtractFormats(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+
+	// 1. Format detection & stem trimming
+	if DetectFormat("backup.tar.gz") != "tar.gz" || TrimArchiveStem("backup.tar.gz") != "backup" {
+		t.Fatalf("tar.gz detection/stem mismatch")
+	}
+	if DetectFormat("game.RAR") != "rar" || DetectFormat("docs.7z") != "7z" {
+		t.Fatalf("rar/7z detection mismatch")
+	}
+
+	// 2. ZIP inspection (with missing explicit parent dir headers) + single-entry read
+	zipPath := filepath.Join(root, "nested.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	w1, _ := zw.Create("docs/guide/readme.md")
+	_, _ = w1.Write([]byte("# Hello Filger Archive"))
+	w2, _ := zw.Create("../evil.txt")
+	_, _ = w2.Write([]byte("ignored"))
+	_ = zw.Close()
+	_ = zf.Close()
+
+	zInfo, err := InspectArchive(ctx, zipPath, "")
+	if err != nil {
+		t.Fatalf("InspectArchive zip failed: %v", err)
+	}
+	if zInfo.Format != "zip" || zInfo.FileCount != 1 || zInfo.DirCount != 2 {
+		t.Fatalf("unexpected zip info (expected 1 safe file + 2 synthesized dirs): %+v", zInfo)
+	}
+
+	rc, entry, err := OpenEntry(ctx, zipPath, "docs/guide/readme.md", "")
+	if err != nil {
+		t.Fatalf("OpenEntry zip failed: %v", err)
+	}
+	data, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if entry.Name != "readme.md" || string(data) != "# Hello Filger Archive" {
+		t.Fatalf("unexpected zip entry content: %+v %q", entry, string(data))
+	}
+	if _, _, err := OpenEntry(ctx, zipPath, "../evil.txt", ""); !errors.Is(err, ErrEntryNotFound) {
+		t.Fatalf("expected traversal entry blocked, got %v", err)
+	}
+
+	// 3. tar.gz inspection, single-entry read, and safe extraction
+	tgzPath := filepath.Join(root, "release.tar.gz")
+	tf, err := os.Create(tgzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzw := gzip.NewWriter(tf)
+	tw := tar.NewWriter(gzw)
+	payload := []byte("tarball-ok")
+	_ = tw.WriteHeader(&tar.Header{Name: "app/config.yaml", Mode: 0o644, Size: int64(len(payload))})
+	_, _ = tw.Write(payload)
+	_ = tw.Close()
+	_ = gzw.Close()
+	_ = tf.Close()
+
+	tInfo, err := InspectArchive(ctx, tgzPath, "")
+	if err != nil {
+		t.Fatalf("InspectArchive tar.gz failed: %v", err)
+	}
+	if tInfo.Format != "tar.gz" || tInfo.FileCount != 1 || tInfo.DirCount != 1 {
+		t.Fatalf("unexpected tar.gz info: %+v", tInfo)
+	}
+
+	trc, _, err := OpenEntry(ctx, tgzPath, "app/config.yaml", "")
+	if err != nil {
+		t.Fatalf("OpenEntry tar.gz failed: %v", err)
+	}
+	tdata, _ := io.ReadAll(trc)
+	_ = trc.Close()
+	if string(tdata) != "tarball-ok" {
+		t.Fatalf("unexpected tar.gz entry payload: %q", string(tdata))
+	}
+
+	n, err := ExtractArchive(ctx, root, "/release.tar.gz", "/out-tgz", "", false, ExtractLimits{MaxTotalBytes: 1024 * 1024, MaxFiles: 10}, nil)
+	if err != nil || n != 1 {
+		t.Fatalf("ExtractArchive tar.gz failed: n=%d err=%v", n, err)
+	}
+	extRaw, err := os.ReadFile(filepath.Join(root, "out-tgz", "app", "config.yaml"))
+	if err != nil || string(extRaw) != "tarball-ok" {
+		t.Fatalf("extracted tar.gz content mismatch: err=%v raw=%q", err, string(extRaw))
 	}
 }

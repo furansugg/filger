@@ -14,6 +14,7 @@ import { api } from '../../api/client';
 import type { FileEntry } from '../../api/types';
 import { formatBytes } from '../../utils/format';
 import { FileIcon } from '../common/FileIcon';
+import { ArchivePreview, isSupportedArchiveName } from './ArchivePreview';
 import { VideoPlayer } from './VideoPlayer';
 
 interface PreviewModalProps {
@@ -21,10 +22,12 @@ interface PreviewModalProps {
   publicShareToken?: string;
   entry: FileEntry | null;
   siblings?: FileEntry[];
+  canExtract?: boolean;
   onClose: () => void;
   onSelectEntry?: (entry: FileEntry) => void;
   onOpenEditor?: (entry: FileEntry) => void;
   onShare?: (entry: FileEntry) => void;
+  onExtract?: (entry: FileEntry, password?: string) => void;
 }
 
 export function PreviewModal({
@@ -32,10 +35,12 @@ export function PreviewModal({
   publicShareToken,
   entry,
   siblings = [],
+  canExtract = false,
   onClose,
   onSelectEntry,
   onOpenEditor,
   onShare,
+  onExtract,
 }: PreviewModalProps) {
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -204,6 +209,15 @@ export function PreviewModal({
               src={rawUrl}
               title={entry.name}
               className="w-full h-[76vh] border-0 bg-white"
+            />
+          ) : entry.category === 'archive' && isSupportedArchiveName(entry.name) ? (
+            <ArchivePreview
+              mountId={mountId}
+              publicShareToken={publicShareToken}
+              filePath={entry.path}
+              fileName={entry.name}
+              canExtract={canExtract && !publicShareToken}
+              onExtract={onExtract ? (pwd) => onExtract(entry, pwd) : undefined}
             />
           ) : (
             <div className="p-10 flex flex-col items-center gap-4 text-center text-slate-300">
