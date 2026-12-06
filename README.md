@@ -52,7 +52,12 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
 - **Resumable 16 MB Chunked Uploads**: Uploads large files reliably over unstable mobile networks and stays safely below Cloudflare Tunnel's 100 MB per-request body limit.
 - **Archive Preview, Streaming ZIP & Multi-Format Extract**: Browse inside `.zip`, `.rar` (RAR4/RAR5 + password), `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives directly in the browser (folder navigation, search, inline file preview, and single-file download without full extraction), stream multi-file selections as zero-temp-file ZIP downloads, and extract archives with Zip Slip & Archive Bomb protection.
 - **Recycle Bin (Soft Delete & Restore)**: Move items to an isolated Recycle Bin with original path metadata, one-click restore, individual purge, or empty-trash actions.
-- **Live Background Jobs**: Track long-running compress/extract operations in real time via Server-Sent Events (`/api/v1/events`).
+- **Server-Side Remote Downloader (Direct HTTP, DASH/HLS & Media Sites)**: Download remote files and adaptive media streams directly on the server into your sandboxed Filger folders—no need to download to your device and re-upload:
+  - **Direct HTTP/HTTPS (Pure-Go)**: Zero dependencies, supports **Pause/Resume (`HTTP Range 206`)**, custom HTTP headers (`Referer`, `Cookie`, `User-Agent`, `Authorization`), auto-filename detection, conflict auto-rename, and batch queueing (up to 25 URLs).
+  - **DASH (`.mpd`) & HLS (`.m3u8`) Streams**: Automatically downloads and merges video + audio into browser-ready `.mp4` (`-movflags +faststart`, zero video re-encode CPU with FFmpeg `-c copy`, or 4× multi-fragment via `yt-dlp -N 4` when installed).
+  - **Media Sites (`yt-dlp` optional)**: Auto-detects `yt-dlp` on the host for YouTube, TikTok, Instagram, X, Vimeo, and more with interactive **URL Inspect & Quality Picker** (`Best`, `1080p`, `720p`, `480p`, `360p`, `Audio MP3/M4A`).
+  - **Dedicated Downloads View & Live SSE Progress**: Manage queue/history from the Sidebar **Downloads** page or trigger **Download URL** directly from the Explorer Toolbar pre-targeted to your open folder, with live speed/ETA in the floating **Transfers & Jobs Drawer** and 1-click **Open in Explorer**.
+- **Live Background Jobs**: Track long-running compress/extract and remote download operations in real time via Server-Sent Events (`/api/v1/events`).
 
 ### Adaptive Multi-Resolution Video Player
 - **Zero-Upscaling Quality Ladder**: Automatically probes source files via `ffprobe` and offers `Original` plus strictly lower resolution tiers (e.g., a `1080p` video exposes `Original (1080p)`, `720p`, `480p`, and `360p`).
@@ -209,6 +214,7 @@ Filger is engineered for hostile internet environments with defense-in-depth def
 | **Path Traversal & Symlink Escape** | Every virtual path is canonicalized, evaluated with `filepath.EvalSymlinks` (including parent directories for not-yet-created targets), and verified to remain strictly inside the registered mount root. |
 | **Windows Filesystem Traps** | Blocks NTFS Alternate Data Streams (`file.txt:stream`), reserved DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), trailing dots/spaces, and control characters. |
 | **Zip Slip & Zip Bomb** | Rejects absolute paths, `..` segments, and symlinks inside archives; enforces strict caps on total uncompressed extraction size (`max_extract_size_mb`) and extracted file count (`max_extract_files`). |
+| **SSRF & Playlist LFI (Remote Downloader)** | Enforces `http`/`https` only, rejects embedded URL credentials, blocks loopback/RFC1918/CGNAT/link-local/cloud metadata (`169.254.169.254`) on every DNS resolution, TCP dial (anti DNS-rebinding), and HTTP redirect hop (`allow_private_ips: false`), strips cross-origin auth/cookie headers, and locks FFmpeg to `-protocol_whitelist https,http,tcp,tls,crypto`. |
 | **Credential Stuffing & Brute Force** | Passwords hashed with **Argon2id**; per-IP token-bucket rate limiters protect `/api/v1/auth/login` (default `5/min`) and `/api/v1/public/shares/{token}/unlock` (default `10/min`). |
 | **Session Hijacking & CSRF** | Opaque revocable sessions stored in SQLite (`HttpOnly`, `SameSite=Lax`, auto-`Secure` over HTTPS/proxied TLS) paired with **Double-Submit CSRF** tokens (`X-CSRF-Token`) on every mutating request. |
 | **IP Spoofing Behind Proxies** | `X-Forwarded-For`, `X-Forwarded-Proto`, and `CF-Connecting-IP` headers are honored **only** when the peer IP matches `server.trusted_proxies`. |
@@ -224,7 +230,8 @@ Filger is engineered for hostile internet environments with defense-in-depth def
 | :--- | :--- | :--- |
 | **Go** | `1.26+` | Building the backend single binary |
 | **Bun** *(or Node.js)* | `1.1+` *(or Node `20+`)* | Building the React + TypeScript frontend |
-| **FFmpeg & FFprobe** *(optional)* | Any modern build | Adaptive multi-res HLS video transcoding, thumbnails & Trickplay previews |
+| **FFmpeg & FFprobe** *(optional)* | Any modern build | Adaptive multi-res HLS video transcoding, thumbnails, Trickplay previews & DASH/HLS stream downloads |
+| **yt-dlp** *(optional)* | Latest release | Media site downloads (YouTube, TikTok, IG, X, etc.) & multi-fragment DASH/HLS downloads |
 
 ---
 
@@ -247,11 +254,11 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/filger ./cmd/filger
 ./dist/filger --host 127.0.0.1 --port 8080
 ```
 
-> **Optional FFmpeg installation on Linux:**
-> - **Debian / Ubuntu:** `sudo apt update && sudo apt install -y ffmpeg`
-> - **Arch Linux:** `sudo pacman -S ffmpeg`
-> - **Fedora / RHEL:** `sudo dnf install ffmpeg`
-> - **macOS:** `brew install ffmpeg`
+> **Optional FFmpeg & yt-dlp installation on Linux:**
+> - **Debian / Ubuntu:** `sudo apt update && sudo apt install -y ffmpeg yt-dlp` *(or latest `yt-dlp` via `pipx install yt-dlp`)*
+> - **Arch Linux:** `sudo pacman -S ffmpeg yt-dlp`
+> - **Fedora / RHEL:** `sudo dnf install ffmpeg yt-dlp`
+> - **macOS:** `brew install ffmpeg yt-dlp`
 
 ---
 
@@ -359,6 +366,9 @@ Configuration values are loaded in priority order: **CLI Flags > Environment Var
 | `FILGER_HWACCEL` | `auto` | Encoder selection: `auto`, `nvenc`, `qsv`, `amf`, `vaapi`, `videotoolbox`, or `none` |
 | `FILGER_FFMPEG_PATH` | `/usr/bin/ffmpeg` | Explicit path to `ffmpeg` binary |
 | `FILGER_FFPROBE_PATH` | `/usr/bin/ffprobe` | Explicit path to `ffprobe` binary |
+| `FILGER_YTDLP_PATH` | `/usr/bin/yt-dlp` | Explicit path to `yt-dlp` binary (auto-detected from `PATH` if empty) |
+| `FILGER_DOWNLOAD_MAX_CONCURRENT` | `3` | Maximum concurrent server-side remote download workers |
+| `FILGER_DOWNLOAD_ALLOW_PRIVATE_IPS` | `false` | Allow downloading from private/LAN IPs (keep `false` on internet VPS) |
 
 <details>
 <summary><strong>Full <code>filger.yaml</code> Configuration Reference</strong> (click to expand)</summary>
@@ -399,6 +409,14 @@ media:
   max_concurrent_transcodes: 2
   transcode_cache_max_mb: 1024
   transcode_idle_timeout_sec: 30
+
+downloader:
+  enabled: true
+  ytdlp_path: ""                 # Empty = auto-detect yt-dlp from PATH
+  max_concurrent: 3
+  max_file_size_mb: 10240        # 10 GB max per file (0 = unlimited)
+  allow_private_ips: false       # Strict SSRF guard (keep false on VPS)
+  concurrent_fragments: 4        # Parallel fragments for yt-dlp DASH/HLS
 
 logging:
   level: "info"
@@ -452,6 +470,7 @@ Filger exposes a clean JSON + streaming REST API under `/api/v1`. All mutating a
 | **Adaptive Video** | `GET /api/v1/media/video/info` · `GET /api/v1/media/video/trickplay` · `GET /api/v1/media/video/trickplay/{key}/sprite.jpg` · `GET /api/v1/media/video/subtitles` · `GET /api/v1/media/video/hls/{quality}/index.m3u8` · `GET /api/v1/media/video/hls/{quality}/{seg}` · `POST /api/v1/media/video/stop` |
 | **Archives & Trash** | `POST /api/v1/archive/list` · `POST /api/v1/archive/entry` · `POST /api/v1/archive/compress` · `POST /api/v1/archive/extract` · `GET/DELETE /api/v1/trash/` · `POST /api/v1/trash/{move,restore}` · `DELETE /api/v1/trash/{id}` |
 | **Shares & Jobs** | `GET/POST /api/v1/shares/` · `DELETE /api/v1/shares/{id}` · `GET /api/v1/jobs` · `GET /api/v1/events` *(SSE)* |
+| **Remote Downloader** | `GET /api/v1/downloads/status` · `POST /api/v1/downloads/probe` · `GET/POST/DELETE /api/v1/downloads/` · `POST /api/v1/downloads/{id}/{pause,resume,cancel,retry}` · `DELETE /api/v1/downloads/{id}` |
 | **Public Shares** | `GET /api/v1/public/shares/{token}/` · `POST .../unlock` · `GET .../{list,raw,thumb,zip}` · `GET .../video/{info,trickplay,subtitles,hls/...}` |
 | **Admin Console** | `GET/POST/PUT/DELETE /api/v1/admin/mounts` · `.../users` · `.../permissions` · `GET /api/v1/admin/audit-logs` · `GET /api/v1/admin/network-info` |
 
@@ -499,6 +518,7 @@ filger/
 │   ├── auth/                # Argon2id hashing, sessions, rate limiter, longest-prefix RBAC
 │   ├── config/              # YAML + env + flag loader & directory initialization
 │   ├── db/                  # Pure-Go SQLite (WAL) connection & embedded SQL migrations
+│   ├── downloader/          # Server-side Remote Downloader (HTTP Range, DASH/HLS FFmpeg, yt-dlp, SSRF guard)
 │   ├── fs/                  # Sandboxed VFS, cross-OS operations, search & chunked uploads
 │   ├── jobs/                # Async background task manager + SSE event broadcaster
 │   ├── media/               # FFmpeg HLS engine, GPU auto-probe, Trickplay sprites, SRT→VTT, thumbs

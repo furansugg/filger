@@ -274,6 +274,7 @@ func (s *Server) handleAdminNetworkInfo(w http.ResponseWriter, r *http.Request) 
 			"trickplayEnabled": s.cfg.Media.TrickplayEnabled && ffmpegReady,
 			"sidecarSubtitles": s.cfg.Media.SidecarSubtitles,
 		},
+		"downloader": s.downloads.Status(),
 		"commands": map[string]string{
 			"tailscaleServe":  fmt.Sprintf("tailscale serve --bg %d", s.cfg.Server.Port),
 			"tailscaleFunnel": fmt.Sprintf("tailscale funnel --bg %d", s.cfg.Server.Port),

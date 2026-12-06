@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  DownloadCloud,
   Eye,
   EyeOff,
   FilePlus,
@@ -33,6 +34,7 @@ interface ToolbarProps {
   onOpenSearch: () => void;
   onNewFolder: () => void;
   onNewFile: () => void;
+  onOpenDownloadModal: () => void;
   onUploadFiles: (files: FileList) => void;
   onLogout: () => void;
 }
@@ -44,6 +46,7 @@ export function Toolbar({
   onOpenSearch,
   onNewFolder,
   onNewFile,
+  onOpenDownloadModal,
   onUploadFiles,
   onLogout,
 }: ToolbarProps) {
@@ -80,11 +83,13 @@ export function Toolbar({
   const segments = currentPath.split('/').filter(Boolean);
   const initials = (user.displayName || user.username).slice(0, 2).toUpperCase();
   const currentTitle =
-    activeSection === 'trash'
-      ? 'Recycle Bin'
-      : activeSection === 'shares'
-        ? 'Shared Links'
-        : segments[segments.length - 1] || currentMountObj?.name || 'Filger';
+    activeSection === 'downloads'
+      ? 'Downloads'
+      : activeSection === 'trash'
+        ? 'Recycle Bin'
+        : activeSection === 'shares'
+          ? 'Shared Links'
+          : segments[segments.length - 1] || currentMountObj?.name || 'Filger';
 
   const commitPath = (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,7 +215,9 @@ export function Toolbar({
               }}
               className="w-full h-8.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] flex items-center gap-1.5 text-xs overflow-x-auto cursor-text"
             >
-              {activeSection === 'trash' ? (
+              {activeSection === 'downloads' ? (
+                <span className="font-semibold text-[var(--text-primary)]">Remote Downloads</span>
+              ) : activeSection === 'trash' ? (
                 <span className="font-semibold text-[var(--text-primary)]">Recycle Bin</span>
               ) : activeSection === 'shares' ? (
                 <span className="font-semibold text-[var(--text-primary)]">Shared Links</span>
@@ -347,10 +354,39 @@ export function Toolbar({
                         <Upload className="w-3.5 h-3.5 text-blue-400" />
                         Upload Folder...
                       </button>
+                      <button
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          onOpenDownloadModal();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <DownloadCloud className="w-3.5 h-3.5 text-emerald-400" />
+                        Download URL...
+                      </button>
                     </div>
                   </>
                 )}
               </div>
+
+              {/* Mobile quick Download URL button */}
+              <button
+                onClick={onOpenDownloadModal}
+                title="Download from URL into current folder"
+                aria-label="Download from URL"
+                className="md:hidden p-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 text-blue-400 hover:bg-blue-500/25"
+              >
+                <DownloadCloud className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                onClick={onOpenDownloadModal}
+                title="Download remote URL directly into this folder"
+                className="hidden md:flex h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] items-center gap-1.5 transition-colors"
+              >
+                <DownloadCloud className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden xl:inline">Download URL</span>
+              </button>
 
               <button
                 onClick={() => fileInputRef.current?.click()}

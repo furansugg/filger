@@ -515,6 +515,9 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	ch := s.jobs.Subscribe(u.ID)
 	defer s.jobs.Unsubscribe(u.ID, ch)
 
+	dlCh := s.downloads.Subscribe(u.ID)
+	defer s.downloads.Unsubscribe(u.ID, dlCh)
+
 	_, _ = fmt.Fprintf(w, "event: connected\ndata: {\"ok\":true}\n\n")
 	flusher.Flush()
 
@@ -534,6 +537,13 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			}
 			b, _ := json.Marshal(job)
 			_, _ = fmt.Fprintf(w, "event: job\ndata: %s\n\n", b)
+			flusher.Flush()
+		case dl, ok := <-dlCh:
+			if !ok {
+				return
+			}
+			b, _ := json.Marshal(dl)
+			_, _ = fmt.Fprintf(w, "event: download\ndata: %s\n\n", b)
 			flusher.Flush()
 		}
 	}

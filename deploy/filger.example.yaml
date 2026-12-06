@@ -40,5 +40,13 @@ media:
   transcode_cache_max_mb: 1024
   transcode_idle_timeout_sec: 30
 
+downloader:
+  enabled: true                  # Remote server-side downloader (Direct HTTP, DASH/HLS & yt-dlp)
+  ytdlp_path: ""                 # Empty = auto-detect yt-dlp from PATH (optional for YouTube/TikTok/IG/DASH)
+  max_concurrent: 3              # Max simultaneous background downloads
+  max_file_size_mb: 10240        # 10 GB safety limit per file (0 = unlimited)
+  allow_private_ips: false       # Keep false on internet VPS to block SSRF (127.0.0.1 / 10.x / 169.254.x)
+  concurrent_fragments: 4        # Parallel fragment threads for yt-dlp DASH/HLS downloads
+
 logging:
   level: "info"

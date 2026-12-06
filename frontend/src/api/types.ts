@@ -204,6 +204,64 @@ export interface BackgroundJob {
   updatedAt: string;
 }
 
+export type DownloadStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'canceled';
+
+export interface DownloadTask {
+  id: string;
+  userId: string;
+  mountId: string;
+  mountName?: string;
+  targetDir: string;
+  url: string;
+  engine: 'auto' | 'http' | 'stream' | 'ytdlp' | string;
+  resolvedEngine: string;
+  filename: string;
+  resultPath?: string;
+  quality: string;
+  audioOnly: boolean;
+  status: DownloadStatus;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSec: number;
+  progress: number;
+  resumable: boolean;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export interface DownloadStatusInfo {
+  enabled: boolean;
+  httpReady: boolean;
+  ffmpegReady: boolean;
+  ffmpegVersion?: string;
+  ytdlpReady: boolean;
+  ytdlpVersion?: string;
+  maxConcurrent: number;
+  maxFileSizeMb: number;
+  allowPrivateIps: boolean;
+  concurrentFragments: number;
+}
+
+export interface DownloadProbeResult {
+  url: string;
+  kind: 'direct' | 'dash' | 'hls' | 'media';
+  engine: 'http' | 'ffmpeg' | 'ytdlp';
+  engineReady: boolean;
+  engineHint?: string;
+  title?: string;
+  filename: string;
+  totalBytes: number;
+  mimeType?: string;
+  resumable: boolean;
+  durationSec?: number;
+  thumbnail?: string;
+  extractor?: string;
+  qualities?: { id: string; label: string }[];
+}
+
 export interface PermissionRule {
   id: string;
   userId: string;
@@ -252,6 +310,7 @@ export interface NetworkInfo {
     trickplayEnabled: boolean;
     sidecarSubtitles: boolean;
   };
+  downloader?: DownloadStatusInfo;
   commands: {
     tailscaleServe: string;
     tailscaleFunnel: string;

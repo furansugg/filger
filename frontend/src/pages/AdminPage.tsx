@@ -269,6 +269,17 @@ export function AdminPage() {
                     {netInfo.media.sidecarSubtitles ? 'Subtitles ON' : 'OFF'}
                   </span>
                 </div>
+                {netInfo.downloader && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--text-secondary)]">Remote Downloader Engines</span>
+                    <span className="font-mono-code text-sky-400">
+                      HTTP • {netInfo.downloader.ffmpegReady ? 'DASH/HLS ✓' : 'DASH/HLS ✕'} •{' '}
+                      {netInfo.downloader.ytdlpReady
+                        ? `yt-dlp ${netInfo.downloader.ytdlpVersion || '✓'}`
+                        : 'yt-dlp optional'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-2">

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { BackgroundJob, FileEntry, PermissionSet, SearchResult, User } from '../api/types';
+import type { BackgroundJob, DownloadTask, FileEntry, PermissionSet, SearchResult, User } from '../api/types';
 import { enqueueChunkedUploads, type UploadCandidate } from '../api/uploader';
 import { ContextMenu, type ContextMenuState } from '../components/explorer/ContextMenu';
 import { FileViewport } from '../components/explorer/FileViewport';
@@ -9,11 +9,13 @@ import { InspectorDrawer } from '../components/explorer/InspectorDrawer';
 import { Sidebar } from '../components/layout/Sidebar';
 import { Toolbar } from '../components/layout/Toolbar';
 import { NameDialog } from '../components/modals/DialogModals';
+import { DownloadModal } from '../components/modals/DownloadModal';
 import { SearchModal } from '../components/modals/SearchModal';
 import { ShareModal } from '../components/modals/ShareModal';
 import { UploadDrawer } from '../components/modals/UploadDrawer';
 import { CodeEditorModal } from '../components/preview/CodeEditorModal';
 import { PreviewModal } from '../components/preview/PreviewModal';
+import { DownloadsView } from '../components/views/DownloadsView';
 import { SharesView } from '../components/views/SharesView';
 import { TrashView } from '../components/views/TrashView';
 import { useExplorerStore } from '../stores/explorerStore';
@@ -48,6 +50,10 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     goUp,
     upsertJob,
     setJobs,
+    downloads,
+    downloadStatus,
+    setDownloads,
+    upsertDownload,
   } = useExplorerStore();
 
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
@@ -55,6 +61,10 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
   const [editorEntry, setEditorEntry] = useState<FileEntry | null>(null);
   const [shareEntry, setShareEntry] = useState<FileEntry | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [downloadModalInitialUrl, setDownloadModalInitialUrl] = useState('');
+  const [showAllDownloads, setShowAllDownloads] = useState(false);
+  const prevDownloadStatusRef = useRef<Record<string, string>>({});
 
   const [dialog, setDialog] = useState<
     | null
@@ -97,7 +107,7 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
   const entries = dirQuery.data?.entries || [];
   const permissions = dirQuery.data?.permissions || emptyPerms;
 
-  // Trash & Shares queries (also used for sidebar counters)
+  // Trash, Shares & Downloads queries (also used for sidebar counters)
   const trashQuery = useQuery({
     queryKey: ['trash'],
     queryFn: () => api.listTrash(),
@@ -106,13 +116,31 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     queryKey: ['shares'],
     queryFn: () => api.listShares(),
   });
+  const downloadsQuery = useQuery({
+    queryKey: ['downloads', showAllDownloads],
+    queryFn: () => api.downloadsList(showAllDownloads),
+  });
+
+  useEffect(() => {
+    if (downloadsQuery.data) {
+      setDownloads(downloadsQuery.data.downloads || [], downloadsQuery.data.status || null);
+      for (const d of downloadsQuery.data.downloads || []) {
+        prevDownloadStatusRef.current[d.id] = d.status;
+      }
+    }
+  }, [downloadsQuery.data, setDownloads]);
+
+  const activeDownloadCount = useMemo(
+    () => downloads.filter((d) => d.status === 'running' || d.status === 'queued').length,
+    [downloads],
+  );
 
   const refreshDir = useCallback(() => {
     qc.invalidateQueries({ queryKey: ['dir'] });
     qc.invalidateQueries({ queryKey: ['mounts'] });
   }, [qc]);
 
-  // SSE subscription for real-time archive/background job progress
+  // SSE subscription for real-time archive/background job & remote download progress
   useEffect(() => {
     api.listJobs().then((r) => setJobs(r.jobs || [])).catch(() => {});
     const es = new EventSource('/api/v1/events', { withCredentials: true });
@@ -130,8 +158,24 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         // ignore parse errors
       }
     });
+    es.addEventListener('download', (ev) => {
+      try {
+        const task = JSON.parse((ev as MessageEvent).data) as DownloadTask;
+        const prev = prevDownloadStatusRef.current[task.id];
+        prevDownloadStatusRef.current[task.id] = task.status;
+        upsertDownload(task);
+        if (task.status === 'done' && prev !== 'done') {
+          pushToast('Download completed', 'success', task.filename || task.resultPath || task.url);
+          refreshDir();
+        } else if (task.status === 'failed' && prev !== 'failed') {
+          pushToast('Download failed', 'error', task.error || task.filename || task.url);
+        }
+      } catch {
+        // ignore parse errors
+      }
+    });
     return () => es.close();
-  }, [upsertJob, setJobs, pushToast, refreshDir]);
+  }, [upsertJob, upsertDownload, setJobs, pushToast, refreshDir]);
 
   const primarySelected = useMemo(() => {
     if (selectedPaths.length === 0) return null;
@@ -237,7 +281,7 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         setSearchOpen(true);
         return;
       }
-      if (inInput || previewEntry || editorEntry || shareEntry || dialog || searchOpen) return;
+      if (inInput || previewEntry || editorEntry || shareEntry || dialog || searchOpen || downloadModalOpen) return;
       if (activeSection !== 'files') return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -288,6 +332,7 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     shareEntry,
     dialog,
     searchOpen,
+    downloadModalOpen,
     setSelection,
     setClipboard,
     clearSelection,
@@ -326,6 +371,10 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         onOpenSearch={() => setSearchOpen(true)}
         onNewFolder={() => setDialog({ type: 'mkdir' })}
         onNewFile={() => setDialog({ type: 'touch' })}
+        onOpenDownloadModal={() => {
+          setDownloadModalInitialUrl('');
+          setDownloadModalOpen(true);
+        }}
         onUploadFiles={handleUploadFiles}
         onLogout={onLogout}
       />
@@ -336,10 +385,36 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
           mounts={mounts}
           trashCount={trashQuery.data?.items?.length || 0}
           shareCount={(sharesQuery.data?.shares || []).filter((s) => !s.revokedAt).length}
+          activeDownloadCount={activeDownloadCount}
           onMoveDrop={(paths, dstMount, dstDir) => handleMoveItems(paths, dstDir, dstMount)}
         />
 
-        {activeSection === 'trash' ? (
+        {activeSection === 'downloads' ? (
+          <DownloadsView
+            user={user}
+            mounts={mounts}
+            defaultMount={currentMount}
+            defaultPath={currentPath}
+            downloads={downloads}
+            status={downloadStatus}
+            loading={downloadsQuery.isLoading || downloadsQuery.isFetching}
+            showAll={showAllDownloads}
+            onToggleShowAll={setShowAllDownloads}
+            onOpenNewModal={(prefill) => {
+              setDownloadModalInitialUrl(prefill || '');
+              setDownloadModalOpen(true);
+            }}
+            onOpenInExplorer={(mountId, targetDir, resultPath) => {
+              navigate(mountId, targetDir || '/');
+              if (resultPath) {
+                setTimeout(() => {
+                  setSelection([resultPath]);
+                }, 180);
+              }
+            }}
+            onRefresh={() => qc.invalidateQueries({ queryKey: ['downloads'] })}
+          />
+        ) : activeSection === 'trash' ? (
           <TrashView
             items={trashQuery.data?.items || []}
             loading={trashQuery.isLoading}
@@ -471,6 +546,23 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectResult={handleSelectSearchResult}
+      />
+
+      <DownloadModal
+        open={downloadModalOpen}
+        mounts={mounts}
+        defaultMount={currentMount}
+        defaultPath={currentPath}
+        downloadStatus={downloadStatus}
+        initialUrl={downloadModalInitialUrl}
+        onClose={() => setDownloadModalOpen(false)}
+        onCreated={(tasks) => {
+          for (const t of tasks) {
+            prevDownloadStatusRef.current[t.id] = t.status;
+            upsertDownload(t);
+          }
+          qc.invalidateQueries({ queryKey: ['downloads'] });
+        }}
       />
 
       <NameDialog

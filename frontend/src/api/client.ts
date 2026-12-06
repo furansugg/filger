@@ -2,6 +2,9 @@ import type {
   ArchiveInfo,
   AuditEntry,
   BackgroundJob,
+  DownloadProbeResult,
+  DownloadStatusInfo,
+  DownloadTask,
   FileEntry,
   Mount,
   NetworkInfo,
@@ -286,6 +289,45 @@ export const api = {
     }),
   revokeShare: (id: string, permanent = false) =>
     apiFetch<{ ok: boolean }>(`/api/v1/shares/${id}${permanent ? '?permanent=1' : ''}`, { method: 'DELETE' }),
+
+  // Remote Downloader
+  downloadsStatus: () => apiFetch<{ status: DownloadStatusInfo }>('/api/v1/downloads/status'),
+  downloadsProbe: (url: string, headers?: Record<string, string>) =>
+    apiFetch<{ probe: DownloadProbeResult }>('/api/v1/downloads/probe', {
+      method: 'POST',
+      body: JSON.stringify({ url, headers }),
+    }),
+  downloadsList: (all = false) =>
+    apiFetch<{ downloads: DownloadTask[]; status: DownloadStatusInfo }>(
+      all ? '/api/v1/downloads?all=1' : '/api/v1/downloads',
+    ),
+  downloadsCreate: (body: {
+    mount: string;
+    targetDir: string;
+    url?: string;
+    urls?: string[];
+    engine?: string;
+    filename?: string;
+    quality?: string;
+    audioOnly?: boolean;
+    headers?: Record<string, string>;
+  }) =>
+    apiFetch<{ download?: DownloadTask; downloads: DownloadTask[] }>('/api/v1/downloads', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  downloadsPause: (id: string) =>
+    apiFetch<{ download: DownloadTask }>(`/api/v1/downloads/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  downloadsResume: (id: string) =>
+    apiFetch<{ download: DownloadTask }>(`/api/v1/downloads/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  downloadsCancel: (id: string) =>
+    apiFetch<{ download: DownloadTask }>(`/api/v1/downloads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  downloadsRetry: (id: string) =>
+    apiFetch<{ download: DownloadTask }>(`/api/v1/downloads/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  downloadsDelete: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  downloadsClear: (all = false) =>
+    apiFetch<{ cleared: number }>(all ? '/api/v1/downloads?all=1' : '/api/v1/downloads', { method: 'DELETE' }),
 
   // Public Share (unauthenticated)
   publicShareInfo: (token: string) =>

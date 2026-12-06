@@ -1,0 +1,635 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  DownloadCloud,
+  Film,
+  FolderOpen,
+  Globe,
+  Layers,
+  Loader2,
+  Music,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { api } from '../../api/client';
+import type { DownloadProbeResult, DownloadStatusInfo, DownloadTask, Mount } from '../../api/types';
+import { useToastStore } from '../../stores/toastStore';
+import { formatBytes, formatDuration } from '../../utils/format';
+
+interface DownloadModalProps {
+  open: boolean;
+  mounts: Mount[];
+  defaultMount: string;
+  defaultPath: string;
+  downloadStatus: DownloadStatusInfo | null;
+  initialUrl?: string;
+  onClose: () => void;
+  onCreated: (tasks: DownloadTask[]) => void;
+}
+
+const DEFAULT_QUALITY_OPTIONS = [
+  { id: 'best', label: 'Best Quality (MP4)' },
+  { id: '1080p', label: '1080p Full HD (MP4)' },
+  { id: '720p', label: '720p HD (MP4)' },
+  { id: '480p', label: '480p SD (MP4)' },
+  { id: '360p', label: '360p Compact (MP4)' },
+  { id: 'audio-mp3', label: 'Audio Only (MP3)' },
+  { id: 'audio-m4a', label: 'Audio Only (M4A)' },
+];
+
+function looksLikeStreamOrMedia(rawUrl: string): boolean {
+  const lower = rawUrl.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.includes('.m3u8') || lower.includes('.mpd')) return true;
+  const mediaHosts = [
+    'youtube.com',
+    'youtu.be',
+    'tiktok.com',
+    'instagram.com',
+    'twitter.com',
+    'x.com',
+    'vimeo.com',
+    'twitch.tv',
+    'facebook.com',
+    'fb.watch',
+    'reddit.com',
+    'soundcloud.com',
+    'bilibili.com',
+    'dailymotion.com',
+  ];
+  return mediaHosts.some((h) => lower.includes(h));
+}
+
+export function DownloadModal({
+  open,
+  mounts,
+  defaultMount,
+  defaultPath,
+  downloadStatus,
+  initialUrl = '',
+  onClose,
+  onCreated,
+}: DownloadModalProps) {
+  const pushToast = useToastStore((s) => s.push);
+
+  const writableMounts = useMemo(
+    () => mounts.filter((m) => !m.readOnly && (m.permissions ? m.permissions.write : true)),
+    [mounts],
+  );
+
+  const [mode, setMode] = useState<'single' | 'batch'>('single');
+  const [url, setUrl] = useState('');
+  const [batchUrls, setBatchUrls] = useState('');
+  const [mountId, setMountId] = useState('');
+  const [targetDir, setTargetDir] = useState('/');
+  const [filename, setFilename] = useState('');
+  const [engine, setEngine] = useState<'auto' | 'http' | 'stream' | 'ytdlp'>('auto');
+  const [quality, setQuality] = useState('best');
+
+  const [showHeaders, setShowHeaders] = useState(false);
+  const [headerReferer, setHeaderReferer] = useState('');
+  const [headerUserAgent, setHeaderUserAgent] = useState('');
+  const [headerCookie, setHeaderCookie] = useState('');
+  const [headerAuth, setHeaderAuth] = useState('');
+
+  const [probing, setProbing] = useState(false);
+  const [probe, setProbe] = useState<DownloadProbeResult | null>(null);
+  const [probeError, setProbeError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Reset modal state whenever opened
+  useEffect(() => {
+    if (!open) return;
+    setMode('single');
+    setUrl(initialUrl);
+    setBatchUrls('');
+    const preferredMount =
+      writableMounts.find((m) => m.id === defaultMount)?.id || writableMounts[0]?.id || mounts[0]?.id || '';
+    setMountId(preferredMount);
+    setTargetDir(defaultPath || '/');
+    setFilename('');
+    setEngine('auto');
+    setQuality('best');
+    setShowHeaders(false);
+    setHeaderReferer('');
+    setHeaderUserAgent('');
+    setHeaderCookie('');
+    setHeaderAuth('');
+    setProbe(null);
+    setProbeError('');
+  }, [open, defaultMount, defaultPath, initialUrl, writableMounts, mounts]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const buildHeaders = (): Record<string, string> | undefined => {
+    const h: Record<string, string> = {};
+    if (headerReferer.trim()) h.Referer = headerReferer.trim();
+    if (headerUserAgent.trim()) h['User-Agent'] = headerUserAgent.trim();
+    if (headerCookie.trim()) h.Cookie = headerCookie.trim();
+    if (headerAuth.trim()) h.Authorization = headerAuth.trim();
+    return Object.keys(h).length > 0 ? h : undefined;
+  };
+
+  const parsedBatchUrls = batchUrls
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+
+  const showQualityPicker =
+    engine === 'ytdlp' ||
+    engine === 'stream' ||
+    (probe !== null && probe.kind !== 'direct') ||
+    (mode === 'single' && looksLikeStreamOrMedia(url));
+
+  const qualityOptions = probe?.qualities && probe.qualities.length > 0 ? probe.qualities : DEFAULT_QUALITY_OPTIONS;
+
+  const handleProbe = async () => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    setProbing(true);
+    setProbeError('');
+    setProbe(null);
+    try {
+      const res = await api.downloadsProbe(trimmed, buildHeaders());
+      setProbe(res.probe);
+      if (res.probe.filename && !filename.trim()) {
+        setFilename(res.probe.filename);
+      }
+    } catch (err) {
+      setProbeError(err instanceof Error ? err.message : 'Failed to inspect URL');
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mountId) {
+      pushToast('No writable mount selected', 'error');
+      return;
+    }
+
+    const headers = buildHeaders();
+    const isAudio = quality.startsWith('audio-');
+    const cleanDir = targetDir.trim() ? (targetDir.trim().startsWith('/') ? targetDir.trim() : `/${targetDir.trim()}`) : '/';
+
+    if (mode === 'single') {
+      if (!url.trim()) return;
+      setSubmitting(true);
+      try {
+        const res = await api.downloadsCreate({
+          mount: mountId,
+          targetDir: cleanDir,
+          url: url.trim(),
+          engine,
+          filename: filename.trim() || undefined,
+          quality: showQualityPicker ? quality : 'best',
+          audioOnly: showQualityPicker ? isAudio : false,
+          headers,
+        });
+        const created = res.downloads || (res.download ? [res.download] : []);
+        onCreated(created);
+        pushToast('Download queued', 'success', created[0]?.filename || url.trim());
+        onClose();
+      } catch (err) {
+        pushToast('Failed to start download', 'error', err instanceof Error ? err.message : '');
+      } finally {
+        setSubmitting(false);
+      }
+    } else {
+      if (parsedBatchUrls.length === 0) return;
+      if (parsedBatchUrls.length > 25) {
+        pushToast('Batch limit exceeded', 'error', 'Maximum 25 URLs per batch.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await api.downloadsCreate({
+          mount: mountId,
+          targetDir: cleanDir,
+          urls: parsedBatchUrls,
+          engine,
+          quality: showQualityPicker ? quality : 'best',
+          audioOnly: showQualityPicker ? isAudio : false,
+          headers,
+        });
+        const created = res.downloads || [];
+        onCreated(created);
+        pushToast('Batch download queued', 'success', `${created.length} task(s) added`);
+        onClose();
+      } catch (err) {
+        pushToast('Failed to start batch download', 'error', err instanceof Error ? err.message : '');
+      } finally {
+        setSubmitting(false);
+      }
+    }
+  };
+
+  const canSubmit =
+    !submitting &&
+    writableMounts.length > 0 &&
+    !!mountId &&
+    (mode === 'single' ? url.trim().length > 0 : parsedBatchUrls.length > 0 && parsedBatchUrls.length <= 25);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0">
+              <DownloadCloud className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">Download from URL</h3>
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                Server-side download directly into your Filger folder (Direct HTTP, DASH/HLS, Media Sites)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+          {writableMounts.length === 0 && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3 text-xs text-amber-300 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>You do not have write permission on any configured mount. Ask an admin to grant Write access.</span>
+            </div>
+          )}
+
+          {/* Mode Tabs: Single vs Batch */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setMode('single')}
+                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  mode === 'single'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Globe className="w-3.5 h-3.5" />
+                Single URL
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('batch')}
+                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  mode === 'batch'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Batch URLs
+              </button>
+            </div>
+
+            {downloadStatus && (
+              <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono-code text-[var(--text-muted)]">
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+                  HTTP
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    downloadStatus.ffmpegReady
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                      : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                  }`}
+                >
+                  DASH/HLS
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    downloadStatus.ytdlpReady
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                      : 'bg-[var(--bg-shell)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  yt-dlp {downloadStatus.ytdlpReady ? '✓' : 'off'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* URL Input */}
+          {mode === 'single' ? (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">Remote URL (HTTP / HTTPS)</label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  required
+                  autoFocus
+                  value={url}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    if (probe) setProbe(null);
+                    if (probeError) setProbeError('');
+                  }}
+                  placeholder="https://example.com/file.zip, .m3u8, .mpd, or YouTube URL"
+                  className="flex-1 min-w-0 h-9.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleProbe}
+                  disabled={!url.trim() || probing}
+                  className="h-9.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                >
+                  {probing ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" /> : <Search className="w-3.5 h-3.5 text-blue-400" />}
+                  Inspect
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  URLs (one per line, max 25)
+                </label>
+                <span
+                  className={`text-[10px] font-mono-code font-semibold ${
+                    parsedBatchUrls.length > 25 ? 'text-rose-400' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {parsedBatchUrls.length} / 25 URLs
+                </span>
+              </div>
+              <textarea
+                rows={4}
+                autoFocus
+                value={batchUrls}
+                onChange={(e) => setBatchUrls(e.target.value)}
+                placeholder={'https://example.com/archive-1.zip\nhttps://example.com/stream.m3u8\nhttps://youtu.be/...'}
+                className="w-full p-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500 resize-y"
+              />
+            </div>
+          )}
+
+          {/* Probe Error */}
+          {probeError && (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3 text-xs text-rose-300 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              <div className="min-w-0 break-words">{probeError}</div>
+            </div>
+          )}
+
+          {/* Probe Result Preview Card */}
+          {probe && (
+            <div className="rounded-xl bg-[var(--bg-shell)] border border-[var(--border-strong)] p-3 space-y-2.5">
+              <div className="flex items-start gap-3">
+                {probe.thumbnail ? (
+                  <img
+                    src={probe.thumbnail}
+                    alt=""
+                    className="w-20 h-12 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0 bg-black/30"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+                    {probe.kind === 'direct' ? <DownloadCloud className="w-5 h-5" /> : <Film className="w-5 h-5" />}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+                    {probe.title || probe.filename}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded font-mono-code font-bold uppercase bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                      {probe.kind}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded font-mono-code font-semibold uppercase bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                      Engine: {probe.engine}
+                    </span>
+                    {probe.totalBytes > 0 && (
+                      <span className="text-[var(--text-secondary)] font-mono-code">{formatBytes(probe.totalBytes)}</span>
+                    )}
+                    {probe.durationSec && probe.durationSec > 0 && (
+                      <span className="text-[var(--text-secondary)] font-mono-code">{formatDuration(probe.durationSec)}</span>
+                    )}
+                    {probe.resumable && (
+                      <span className="inline-flex items-center gap-0.5 text-emerald-400 font-semibold">
+                        <CheckCircle2 className="w-3 h-3" /> Resumable
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {!probe.engineReady && probe.engineHint && (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-2.5 py-2 text-[11px] text-amber-300 flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{probe.engineHint}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Destination Mount & Folder */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                Destination Mount
+              </label>
+              <select
+                value={mountId}
+                onChange={(e) => setMountId(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              >
+                {mounts.map((m) => {
+                  const disabled = m.readOnly || (m.permissions ? !m.permissions.write : false);
+                  return (
+                    <option key={m.id} value={m.id} disabled={disabled}>
+                      {m.name} {disabled ? '(Read-Only)' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">Target Folder</label>
+              <input
+                value={targetDir}
+                onChange={(e) => setTargetDir(e.target.value)}
+                placeholder="/"
+                className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+
+          {/* Custom Filename (single mode) + Engine */}
+          <div className={`grid grid-cols-1 ${mode === 'single' ? 'sm:grid-cols-2' : ''} gap-3`}>
+            {mode === 'single' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">Custom Filename (Optional)</label>
+                <input
+                  value={filename}
+                  onChange={(e) => setFilename(e.target.value)}
+                  placeholder={probe?.filename || 'Auto-detect from URL / server'}
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">Download Engine</label>
+              <select
+                value={engine}
+                onChange={(e) => setEngine(e.target.value as 'auto' | 'http' | 'stream' | 'ytdlp')}
+                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              >
+                <option value="auto">Auto Detect (Recommended)</option>
+                <option value="http">Direct HTTP / HTTPS</option>
+                <option value="stream">DASH (.mpd) / HLS (.m3u8) Stream</option>
+                <option value="ytdlp">Media Site (yt-dlp)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Quality Picker (shown for streams / media sites) */}
+          {showQualityPicker && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+                {quality.startsWith('audio-') ? (
+                  <Music className="w-3.5 h-3.5 text-purple-400" />
+                ) : (
+                  <Film className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                Stream / Video Quality
+              </label>
+              <select
+                value={quality}
+                onChange={(e) => setQuality(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              >
+                {qualityOptions.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Collapsible Advanced Headers */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-shell)]/60 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowHeaders((v) => !v)}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span>Advanced HTTP Headers (Referer, Cookie, User-Agent, Auth)</span>
+              {showHeaders ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            {showHeaders && (
+              <div className="px-3.5 pb-3.5 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-[var(--border-subtle)]">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--text-muted)]">Referer</label>
+                  <input
+                    value={headerReferer}
+                    onChange={(e) => setHeaderReferer(e.target.value)}
+                    placeholder="https://origin.example.com/"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--text-muted)]">User-Agent</label>
+                  <input
+                    value={headerUserAgent}
+                    onChange={(e) => setHeaderUserAgent(e.target.value)}
+                    placeholder="Mozilla/5.0 ..."
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--text-muted)]">Cookie</label>
+                  <input
+                    value={headerCookie}
+                    onChange={(e) => setHeaderCookie(e.target.value)}
+                    placeholder="session=abc; token=xyz"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[var(--text-muted)]">Authorization</label>
+                  <input
+                    type="password"
+                    value={headerAuth}
+                    onChange={(e) => setHeaderAuth(e.target.value)}
+                    placeholder="Bearer ..."
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {downloadStatus?.allowPrivateIps
+                  ? 'Private network IPs allowed by server config'
+                  : 'SSRF Guard active • Private & metadata IPs blocked'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
+              >
+                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
+                {submitting
+                  ? 'Starting...'
+                  : mode === 'batch'
+                    ? `Queue ${parsedBatchUrls.length || ''} Download${parsedBatchUrls.length === 1 ? '' : 's'}`
+                    : 'Start Download'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BackgroundJob } from '../api/types';
+import type { BackgroundJob, DownloadStatusInfo, DownloadTask } from '../api/types';
 
 export interface UploadTask {
   id: string;
@@ -34,7 +34,7 @@ interface ExplorerState {
   showHidden: boolean;
   inspectorOpen: boolean;
   mobileDrawerOpen: boolean;
-  activeSection: 'files' | 'trash' | 'shares';
+  activeSection: 'files' | 'downloads' | 'trash' | 'shares';
 
   currentMount: string;
   currentPath: string;
@@ -48,6 +48,8 @@ interface ExplorerState {
   uploads: UploadTask[];
   uploadDrawerOpen: boolean;
   jobs: BackgroundJob[];
+  downloads: DownloadTask[];
+  downloadStatus: DownloadStatusInfo | null;
 
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
@@ -74,6 +76,9 @@ interface ExplorerState {
   setUploadDrawerOpen: (open: boolean) => void;
   upsertJob: (job: BackgroundJob) => void;
   setJobs: (jobs: BackgroundJob[]) => void;
+  setDownloads: (downloads: DownloadTask[], status?: DownloadStatusInfo | null) => void;
+  upsertDownload: (task: DownloadTask) => void;
+  removeDownload: (id: string) => void;
 }
 
 function loadInitialTheme(): 'dark' | 'light' {
@@ -111,6 +116,8 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   uploads: [],
   uploadDrawerOpen: false,
   jobs: [],
+  downloads: [],
+  downloadStatus: null,
 
   setTheme: (theme) => {
     localStorage.setItem('filger_theme', theme);
@@ -223,4 +230,24 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       return { jobs: next, uploadDrawerOpen: job.status === 'running' ? true : s.uploadDrawerOpen };
     }),
   setJobs: (jobs) => set({ jobs }),
+  setDownloads: (downloads, status) =>
+    set((s) => ({
+      downloads,
+      downloadStatus: status !== undefined ? status : s.downloadStatus,
+    })),
+  upsertDownload: (task) =>
+    set((s) => {
+      const exists = s.downloads.some((d) => d.id === task.id);
+      const next = exists
+        ? s.downloads.map((d) => (d.id === task.id ? task : d))
+        : [task, ...s.downloads].slice(0, 200);
+      return {
+        downloads: next,
+        uploadDrawerOpen: task.status === 'running' ? true : s.uploadDrawerOpen,
+      };
+    }),
+  removeDownload: (id) =>
+    set((s) => ({
+      downloads: s.downloads.filter((d) => d.id !== id),
+    })),
 }));

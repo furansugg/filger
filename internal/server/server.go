@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"io/fs"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"github.com/filger/filger/internal/auth"
 	"github.com/filger/filger/internal/config"
 	"github.com/filger/filger/internal/db"
+	"github.com/filger/filger/internal/downloader"
 	filgerfs "github.com/filger/filger/internal/fs"
 	"github.com/filger/filger/internal/jobs"
 	"github.com/filger/filger/internal/media"
@@ -34,6 +36,7 @@ type Server struct {
 	thumbs       *media.ThumbService
 	trickplay    *media.TrickplayService
 	transcode    *media.Engine
+	downloads    *downloader.Manager
 	jobs         *jobs.Manager
 	loginLimiter *auth.RateLimiter
 	shareLimiter *auth.RateLimiter
@@ -95,6 +98,47 @@ func New(cfg *config.Config, database *db.DB, webFS fs.FS) *Server {
 		}
 	}
 
+	s.downloads = downloader.NewManager(database.DB, downloader.ManagerConfig{
+		Enabled:             cfg.Downloader.Enabled,
+		StagingDir:          filepath.Join(cfg.Storage.DataDir, "downloads"),
+		FFmpegPath:          cfg.Media.FFmpegPath,
+		FFprobePath:         cfg.Media.FFprobePath,
+		YtdlpPath:           cfg.Downloader.YtdlpPath,
+		MaxConcurrent:       cfg.Downloader.MaxConcurrent,
+		MaxFileSizeMB:       cfg.Downloader.MaxFileSizeMB,
+		AllowPrivateIPs:     cfg.Downloader.AllowPrivateIPs,
+		ConcurrentFragments: cfg.Downloader.ConcurrentFragments,
+		ResolveMount: func(ctx context.Context, mountID string) (string, bool, error) {
+			m, err := s.auth.GetMount(ctx, mountID)
+			if err != nil {
+				return "", false, err
+			}
+			return m.RootPath, m.FollowSymlinks, nil
+		},
+		OnTaskFinished: func(t downloader.Task) {
+			status := "ok"
+			action := "download_done"
+			details := t.ResolvedEngine
+			if t.Status == downloader.StatusFailed {
+				status = "error"
+				action = "download_failed"
+				details = t.Error
+			}
+			target := t.ResultPath
+			if target == "" {
+				target = t.TargetDir
+			}
+			s.audit.Log(context.Background(), audit.Entry{
+				UserID:     t.UserID,
+				Action:     action,
+				MountID:    t.MountID,
+				TargetPath: target,
+				Status:     status,
+				Details:    details,
+			})
+		},
+	})
+
 	s.router = s.buildRouter()
 	go s.maintenanceLoop()
 	return s
@@ -108,6 +152,9 @@ func (s *Server) Close() {
 	}
 	if s.transcode != nil {
 		s.transcode.Close()
+	}
+	if s.downloads != nil {
+		s.downloads.Close()
 	}
 }
 
@@ -229,6 +276,19 @@ func (s *Server) buildRouter() chi.Router {
 			r.Get("/", s.handleShareList)
 			r.Post("/", s.handleShareCreate)
 			r.Delete("/{id}", s.handleShareRevoke)
+		})
+
+		r.Route("/api/v1/downloads", func(r chi.Router) {
+			r.Get("/status", s.handleDownloadsStatus)
+			r.Post("/probe", s.handleDownloadsProbe)
+			r.Get("/", s.handleDownloadsList)
+			r.Post("/", s.handleDownloadsCreate)
+			r.Delete("/", s.handleDownloadsClear)
+			r.Post("/{id}/pause", s.handleDownloadsPause)
+			r.Post("/{id}/resume", s.handleDownloadsResume)
+			r.Post("/{id}/cancel", s.handleDownloadsCancel)
+			r.Post("/{id}/retry", s.handleDownloadsRetry)
+			r.Delete("/{id}", s.handleDownloadsDelete)
 		})
 
 		r.Get("/api/v1/jobs", s.handleJobsList)

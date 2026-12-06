@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
   ChevronRight,
+  DownloadCloud,
   Folder,
   HardDrive,
   Link2,
@@ -20,6 +21,7 @@ interface SidebarProps {
   mounts: Mount[];
   trashCount: number;
   shareCount: number;
+  activeDownloadCount?: number;
   onMoveDrop?: (paths: string[], dstMount: string, dstDir: string) => void;
 }
 
@@ -119,7 +121,7 @@ function FolderTreeBranch({
   );
 }
 
-export function Sidebar({ user, mounts, trashCount, shareCount, onMoveDrop }: SidebarProps) {
+export function Sidebar({ user, mounts, trashCount, shareCount, activeDownloadCount = 0, onMoveDrop }: SidebarProps) {
   const routerNav = useNavigate();
   const {
     currentMount,
@@ -250,6 +252,25 @@ export function Sidebar({ user, mounts, trashCount, shareCount, onMoveDrop }: Si
             Places & Tools
           </div>
           <div className="space-y-0.5">
+            <button
+              onClick={() => setActiveSection('downloads')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                activeSection === 'downloads'
+                  ? 'bg-[var(--bg-selected)] text-blue-500 dark:text-blue-300 font-semibold border border-blue-500/40'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <DownloadCloud className="w-3.5 h-3.5" />
+                Downloads
+              </span>
+              {activeDownloadCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono-code font-bold bg-blue-500/20 text-blue-400 border border-blue-500/35 animate-pulse">
+                  {activeDownloadCount}
+                </span>
+              )}
+            </button>
+
             <button
               onClick={() => setActiveSection('shares')}
               className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${

@@ -12,11 +12,12 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `yaml:"server" json:"server"`
-	Security SecurityConfig `yaml:"security" json:"security"`
-	Storage  StorageConfig  `yaml:"storage" json:"storage"`
-	Media    MediaConfig    `yaml:"media" json:"media"`
-	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
+	Server     ServerConfig     `yaml:"server" json:"server"`
+	Security   SecurityConfig   `yaml:"security" json:"security"`
+	Storage    StorageConfig    `yaml:"storage" json:"storage"`
+	Media      MediaConfig      `yaml:"media" json:"media"`
+	Downloader DownloaderConfig `yaml:"downloader" json:"downloader"`
+	Logging    LoggingConfig    `yaml:"logging" json:"logging"`
 }
 
 type ServerConfig struct {
@@ -56,6 +57,15 @@ type MediaConfig struct {
 	TranscodeIdleTimeoutSec int    `yaml:"transcode_idle_timeout_sec" json:"transcodeIdleTimeoutSec"`
 }
 
+type DownloaderConfig struct {
+	Enabled             bool   `yaml:"enabled" json:"enabled"`
+	YtdlpPath           string `yaml:"ytdlp_path" json:"ytdlpPath"`
+	MaxConcurrent       int    `yaml:"max_concurrent" json:"maxConcurrent"`
+	MaxFileSizeMB       int64  `yaml:"max_file_size_mb" json:"maxFileSizeMb"`
+	AllowPrivateIPs     bool   `yaml:"allow_private_ips" json:"allowPrivateIps"`
+	ConcurrentFragments int    `yaml:"concurrent_fragments" json:"concurrentFragments"`
+}
+
 type LoggingConfig struct {
 	Level string `yaml:"level" json:"level"`
 }
@@ -89,6 +99,13 @@ func Default() *Config {
 			MaxConcurrentTranscodes: 2,
 			TranscodeCacheMaxMB:     1024,
 			TranscodeIdleTimeoutSec: 30,
+		},
+		Downloader: DownloaderConfig{
+			Enabled:             true,
+			MaxConcurrent:       3,
+			MaxFileSizeMB:       10240, // 10 GB default cap
+			AllowPrivateIPs:     false,
+			ConcurrentFragments: 4,
 		},
 		Logging: LoggingConfig{
 			Level: "info",
@@ -156,6 +173,19 @@ func applyEnvOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("FILGER_FFPROBE_PATH")); v != "" {
 		cfg.Media.FFprobePath = v
 	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_YTDLP_PATH")); v != "" {
+		cfg.Downloader.YtdlpPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_DOWNLOAD_MAX_CONCURRENT")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 16 {
+			cfg.Downloader.MaxConcurrent = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_DOWNLOAD_ALLOW_PRIVATE_IPS")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.Downloader.AllowPrivateIPs = b
+		}
+	}
 }
 
 func (c *Config) Normalize() {
@@ -217,12 +247,24 @@ func (c *Config) Normalize() {
 			c.Media.FFprobePath = p
 		}
 	}
+	if c.Downloader.MaxConcurrent <= 0 {
+		c.Downloader.MaxConcurrent = 3
+	}
+	if c.Downloader.ConcurrentFragments <= 0 {
+		c.Downloader.ConcurrentFragments = 4
+	}
+	if c.Downloader.YtdlpPath == "" {
+		if p, err := exec.LookPath("yt-dlp"); err == nil {
+			c.Downloader.YtdlpPath = p
+		}
+	}
 }
 
 func (c *Config) EnsureDirs() error {
 	dirs := []string{
 		c.Storage.DataDir,
 		filepath.Join(c.Storage.DataDir, "uploads"),
+		filepath.Join(c.Storage.DataDir, "downloads"),
 		filepath.Join(c.Storage.DataDir, "trash"),
 		filepath.Join(c.Storage.DataDir, "cache", "thumbs"),
 		filepath.Join(c.Storage.DataDir, "cache", "probe"),

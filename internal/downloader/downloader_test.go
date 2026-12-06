@@ -1,0 +1,415 @@
+package downloader
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/filger/filger/internal/db"
+)
+
+func setupTestDB(t *testing.T, mountRoot string) (*db.DB, string, string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "filger-test.db")
+	d, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	userID := "user-test-1"
+	mountID := "mnt-test-1"
+
+	if _, err := d.Exec(`
+		INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at, updated_at)
+		VALUES (?, 'tester', 'Tester', 'hash', 'admin', 1, ?, ?)
+	`, userID, now, now); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	if _, err := d.Exec(`
+		INSERT INTO mounts (id, name, root_path, read_only, follow_symlinks, created_at)
+		VALUES (?, 'TestMount', ?, 0, 0, ?)
+	`, mountID, mountRoot, now); err != nil {
+		t.Fatalf("seed mount: %v", err)
+	}
+	return d, userID, mountID
+}
+
+func waitForStatus(t *testing.T, ch <-chan Task, want Status, timeout time.Duration) Task {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case tk := <-ch:
+			if tk.Status == want {
+				return tk
+			}
+			if tk.Status == StatusFailed && want != StatusFailed {
+				t.Fatalf("download failed unexpectedly: %s", tk.Error)
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for status %q", want)
+		}
+	}
+}
+
+func TestSSRFProtection(t *testing.T) {
+	ctx := context.Background()
+
+	blockedURLs := []string{
+		"http://127.0.0.1:8080/api/v1/health",
+		"http://[::1]:8080/secret",
+		"http://10.0.0.1/internal.zip",
+		"http://172.16.0.5/private",
+		"http://192.168.1.1/router",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.64.0.1/tailscale",
+		"http://localhost/admin",
+	}
+	for _, raw := range blockedURLs {
+		_, err := ValidateURL(ctx, raw, false)
+		if !errors.Is(err, ErrBlockedAddress) {
+			t.Errorf("ValidateURL(%q, allowPrivate=false) err = %v; want ErrBlockedAddress", raw, err)
+		}
+	}
+
+	invalidURLs := []string{
+		"",
+		"file:///etc/passwd",
+		"ftp://example.com/archive.zip",
+		"gopher://127.0.0.1:6379/_INFO",
+		"javascript:alert(1)",
+		"http://user:pass@example.com/file.bin",
+	}
+	for _, raw := range invalidURLs {
+		_, err := ValidateURL(ctx, raw, false)
+		if !errors.Is(err, ErrInvalidURL) {
+			t.Errorf("ValidateURL(%q) err = %v; want ErrInvalidURL", raw, err)
+		}
+	}
+
+	// Verify SafeHTTPClient dialer blocks loopback even if ValidateURL wasn't called first.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("secret"))
+	}))
+	defer srv.Close()
+
+	safeClient := NewSafeHTTPClient(false, 5*time.Second)
+	resp, err := safeClient.Get(srv.URL)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !errors.Is(err, ErrBlockedAddress) {
+		t.Fatalf("SafeHTTPClient(false).Get(%s) err = %v; want ErrBlockedAddress", srv.URL, err)
+	}
+
+	// Verify SanitizeHeaders strips forbidden headers and CRLF injections.
+	clean := SanitizeHeaders(map[string]string{
+		"Referer":         "https://example.com/page",
+		"User-Agent":      "CustomAgent/1.0",
+		"Host":            "evil.internal",
+		"X-Forwarded-For": "127.0.0.1",
+		"Cookie":          "ok=1\r\nX-Injected: bad",
+	})
+	if clean["Referer"] != "https://example.com/page" {
+		t.Errorf("expected Referer preserved, got %q", clean["Referer"])
+	}
+	if clean["User-Agent"] != "CustomAgent/1.0" {
+		t.Errorf("expected User-Agent preserved, got %q", clean["User-Agent"])
+	}
+	if _, ok := clean["Host"]; ok {
+		t.Error("expected Host header to be stripped")
+	}
+	if _, ok := clean["X-Forwarded-For"]; ok {
+		t.Error("expected X-Forwarded-For header to be stripped")
+	}
+	if _, ok := clean["Cookie"]; ok {
+		t.Error("expected Cookie with CRLF to be dropped")
+	}
+}
+
+func TestHTTPDownloadPauseResumeAndConflict(t *testing.T) {
+	mountRoot := t.TempDir()
+	stagingDir := t.TempDir()
+	d, userID, mountID := setupTestDB(t, mountRoot)
+
+	// 512 KB deterministic payload.
+	payload := make([]byte, 512*1024)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+
+	var rangeRequests atomic.Int32
+	var slowMode atomic.Bool
+	slowMode.Store(true)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("ETag", `"filger-test-etag"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="release-v1.bin"`)
+		w.Header().Set("Content-Type", "application/octet-stream")
+
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		start := 0
+		if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+			rangeRequests.Add(1)
+			spec := strings.TrimPrefix(rng, "bytes=")
+			parts := strings.SplitN(spec, "-", 2)
+			if s, err := strconv.Atoi(parts[0]); err == nil && s >= 0 && s < len(payload) {
+				start = s
+			}
+			end := len(payload) - 1
+			if len(parts) == 2 && parts[1] != "" {
+				if e, err := strconv.Atoi(parts[1]); err == nil && e >= start && e < len(payload) {
+					end = e
+				}
+			}
+			slice := payload[start : end+1]
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(slice)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(slice)
+			return
+		}
+
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		w.WriteHeader(http.StatusOK)
+
+		if !slowMode.Load() {
+			_, _ = w.Write(payload)
+			return
+		}
+
+		// Trickle chunks so the downloader writes partial bytes and emits a live progress update before Pause.
+		flusher, _ := w.(http.Flusher)
+		const chunk = 32 * 1024
+		for off := 0; off < len(payload); off += chunk {
+			end := off + chunk
+			if end > len(payload) {
+				end = len(payload)
+			}
+			if _, err := w.Write(payload[off:end]); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(90 * time.Millisecond):
+			}
+		}
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(d.DB, ManagerConfig{
+		Enabled:         true,
+		StagingDir:      stagingDir,
+		MaxConcurrent:   2,
+		MaxFileSizeMB:   100,
+		AllowPrivateIPs: true, // local httptest server
+		ResolveMount: func(ctx context.Context, mID string) (string, bool, error) {
+			return mountRoot, false, nil
+		},
+	})
+	defer mgr.Close()
+
+	// 1. Probe URL
+	probeRes, err := mgr.ProbeURL(context.Background(), srv.URL+"/download/file", nil)
+	if err != nil {
+		t.Fatalf("ProbeURL: %v", err)
+	}
+	if probeRes.Filename != "release-v1.bin" {
+		t.Errorf("ProbeURL filename = %q; want release-v1.bin", probeRes.Filename)
+	}
+	if probeRes.TotalBytes != int64(len(payload)) || !probeRes.Resumable {
+		t.Errorf("ProbeURL total=%d resumable=%v; want %d, true", probeRes.TotalBytes, probeRes.Resumable, len(payload))
+	}
+
+	// 2. Start download, pause mid-stream, resume via HTTP 206 Range.
+	sub := mgr.Subscribe(userID)
+	defer mgr.Unsubscribe(userID, sub)
+
+	task, err := mgr.Enqueue(context.Background(), EnqueueRequest{
+		UserID:    userID,
+		MountID:   mountID,
+		MountRoot: mountRoot,
+		MountName: "TestMount",
+		TargetDir: "/downloads",
+		URL:       srv.URL + "/download/file",
+		Engine:    "auto",
+	})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+
+	// Wait until client actually writes partial bytes & broadcasts live progress.
+	progDeadline := time.After(6 * time.Second)
+	for {
+		select {
+		case ev := <-sub:
+			if ev.Status == StatusRunning && ev.DownloadedBytes > 0 {
+				goto readyToPause
+			}
+			if ev.Status == StatusFailed {
+				t.Fatalf("download failed before pause: %s", ev.Error)
+			}
+		case <-progDeadline:
+			t.Fatal("timed out waiting for partial download progress event")
+		}
+	}
+readyToPause:
+
+	paused, err := mgr.Pause(context.Background(), userID, true, task.ID)
+	if err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if paused.Status != StatusPaused {
+		t.Fatalf("after Pause status = %q; want paused", paused.Status)
+	}
+	if paused.DownloadedBytes == 0 || paused.DownloadedBytes >= int64(len(payload)) {
+		t.Fatalf("unexpected partial downloadedBytes = %d", paused.DownloadedBytes)
+	}
+
+	// Resume and wait for completion.
+	if _, err := mgr.Resume(context.Background(), userID, true, task.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	doneTask := waitForStatus(t, sub, StatusDone, 10*time.Second)
+
+	if rangeRequests.Load() < 1 {
+		t.Errorf("expected HTTP Range 206 resume request, got %d", rangeRequests.Load())
+	}
+	if doneTask.ResultPath != "/downloads/release-v1.bin" {
+		t.Errorf("ResultPath = %q; want /downloads/release-v1.bin", doneTask.ResultPath)
+	}
+
+	saved, err := os.ReadFile(filepath.Join(mountRoot, "downloads", "release-v1.bin"))
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+	if !bytes.Equal(saved, payload) {
+		t.Fatalf("saved file content mismatch (got %d bytes, want %d bytes)", len(saved), len(payload))
+	}
+
+	// 3. Second download into same folder should auto-rename without clobbering.
+	slowMode.Store(false)
+	_, err = mgr.Enqueue(context.Background(), EnqueueRequest{
+		UserID:    userID,
+		MountID:   mountID,
+		MountRoot: mountRoot,
+		MountName: "TestMount",
+		TargetDir: "/downloads",
+		URL:       srv.URL + "/download/file",
+		Engine:    "http",
+	})
+	if err != nil {
+		t.Fatalf("Enqueue #2: %v", err)
+	}
+	doneTask2 := waitForStatus(t, sub, StatusDone, 10*time.Second)
+	if doneTask2.ResultPath != "/downloads/release-v1 (1).bin" {
+		t.Errorf("conflict ResultPath = %q; want /downloads/release-v1 (1).bin", doneTask2.ResultPath)
+	}
+}
+
+func TestFFmpegHLSStreamDownload(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not found in PATH; skipping HLS stream remux test")
+	}
+	ffprobePath, _ := exec.LookPath("ffprobe")
+
+	// Generate a tiny 2-second HLS stream (.m3u8 + .ts) using FFmpeg synthetic source.
+	hlsDir := t.TempDir()
+	playlistPath := filepath.Join(hlsDir, "sample.m3u8")
+	genCmd := exec.Command(
+		ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=2:size=320x180:rate=24",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-b:a", "64k",
+		"-hls_time", "1", "-hls_list_size", "0",
+		"-hls_segment_filename", filepath.Join(hlsDir, "seg_%03d.ts"),
+		playlistPath,
+	)
+	if out, gerr := genCmd.CombinedOutput(); gerr != nil {
+		t.Fatalf("generate synthetic HLS failed: %v\n%s", gerr, string(out))
+	}
+
+	hlsSrv := httptest.NewServer(http.FileServer(http.Dir(hlsDir)))
+	defer hlsSrv.Close()
+
+	mountRoot := t.TempDir()
+	stagingDir := t.TempDir()
+	d, userID, mountID := setupTestDB(t, mountRoot)
+
+	// YtdlpPath intentionally empty to force FFmpeg DASH/HLS fallback engine.
+	mgr := NewManager(d.DB, ManagerConfig{
+		Enabled:         true,
+		StagingDir:      stagingDir,
+		FFmpegPath:      ffmpegPath,
+		FFprobePath:     ffprobePath,
+		YtdlpPath:       "",
+		MaxConcurrent:   2,
+		MaxFileSizeMB:   100,
+		AllowPrivateIPs: true,
+		ResolveMount: func(ctx context.Context, mID string) (string, bool, error) {
+			return mountRoot, false, nil
+		},
+	})
+	defer mgr.Close()
+
+	sub := mgr.Subscribe(userID)
+	defer mgr.Unsubscribe(userID, sub)
+
+	_, err = mgr.Enqueue(context.Background(), EnqueueRequest{
+		UserID:    userID,
+		MountID:   mountID,
+		MountRoot: mountRoot,
+		MountName: "TestMount",
+		TargetDir: "/streams",
+		URL:       hlsSrv.URL + "/sample.m3u8",
+		Engine:    "auto",
+		Filename:  "hls-test.mp4",
+	})
+	if err != nil {
+		t.Fatalf("Enqueue HLS: %v", err)
+	}
+
+	done := waitForStatus(t, sub, StatusDone, 20*time.Second)
+	if done.ResolvedEngine != "ffmpeg" {
+		t.Errorf("ResolvedEngine = %q; want ffmpeg", done.ResolvedEngine)
+	}
+	if done.ResultPath != "/streams/hls-test.mp4" {
+		t.Errorf("ResultPath = %q; want /streams/hls-test.mp4", done.ResultPath)
+	}
+
+	data, err := os.ReadFile(filepath.Join(mountRoot, "streams", "hls-test.mp4"))
+	if err != nil {
+		t.Fatalf("read remuxed mp4: %v", err)
+	}
+	if len(data) < 1024 || !bytes.Contains(data[:64], []byte("ftyp")) {
+		t.Fatalf("expected valid MP4 output with ftyp box, got %d bytes", len(data))
+	}
+}
