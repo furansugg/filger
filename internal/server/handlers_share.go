@@ -412,7 +412,7 @@ func (s *Server) handlePublicShareSubtitle(w http.ResponseWriter, r *http.Reques
 			writeError(w, mapFSError(serr), serr.Error())
 			return
 		}
-		serveSubtitleAsVTT(w, subAbs)
+		serveSubtitle(w, r, subAbs)
 		return
 	}
 	absPath, _, err := s.resolveShareTargetPath(m, sh, subPath)
@@ -420,7 +420,7 @@ func (s *Server) handlePublicShareSubtitle(w http.ResponseWriter, r *http.Reques
 		writeError(w, mapFSError(err), err.Error())
 		return
 	}
-	serveSubtitleAsVTT(w, absPath)
+	serveSubtitle(w, r, absPath)
 }
 
 func (s *Server) handlePublicShareHLSPlaylist(w http.ResponseWriter, r *http.Request) {

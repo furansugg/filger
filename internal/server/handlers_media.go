@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -130,12 +131,12 @@ func (s *Server) handleVideoSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, mapFSError(err), err.Error())
 		return
 	}
-	serveSubtitleAsVTT(w, absPath)
+	serveSubtitle(w, r, absPath)
 }
 
-func serveSubtitleAsVTT(w http.ResponseWriter, absPath string) {
+func serveSubtitle(w http.ResponseWriter, r *http.Request, absPath string) {
 	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() || info.Size() > 5*1024*1024 {
+	if err != nil || info.IsDir() || info.Size() > 15*1024*1024 {
 		writeError(w, http.StatusNotFound, "subtitle file unavailable")
 		return
 	}
@@ -144,7 +145,19 @@ func serveSubtitleAsVTT(w http.ResponseWriter, absPath string) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	vtt := media.ConvertSRTToWebVTT(string(raw))
+	text := media.DecodeSubtitleText(raw)
+	ext := strings.ToLower(filepath.Ext(absPath))
+
+	// Raw mode serves original UTF-8 .ass/.ssa script directly for full client-side ASS styling renderer.
+	if (r.URL.Query().Get("raw") == "1" || r.URL.Query().Get("raw") == "true") && (ext == ".ass" || ext == ".ssa") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(text))
+		return
+	}
+
+	vtt := media.ConvertSubtitleToWebVTT(filepath.Base(absPath), text)
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.WriteHeader(http.StatusOK)

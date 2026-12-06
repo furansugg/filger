@@ -200,7 +200,7 @@ func ListDir(mountRoot, virtualPath string, followSymlinks, showHidden bool, sor
 		return nil, "", err
 	}
 
-	// Build lowercase lookup of sidecar subtitles (.srt/.vtt) in this folder.
+	// Build lowercase lookup of sidecar subtitles (.srt/.vtt/.ass/.ssa) in this folder.
 	subtitleBases := make(map[string]struct{})
 	for _, de := range dirEntries {
 		if de.IsDir() {
@@ -208,11 +208,11 @@ func ListDir(mountRoot, virtualPath string, followSymlinks, showHidden bool, sor
 		}
 		n := de.Name()
 		ext := strings.ToLower(filepath.Ext(n))
-		if ext == ".srt" || ext == ".vtt" {
+		if ext == ".srt" || ext == ".vtt" || ext == ".ass" || ext == ".ssa" {
 			base := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n)))
 			subtitleBases[base] = struct{}{}
-			// Also support language suffix like Movie.id.srt or Movie.en.srt
-			if dot := strings.LastIndexByte(base, '.'); dot > 0 && len(base)-dot <= 4 {
+			// Also support language suffix like Movie.id.ass, Movie.en.srt, or Movie.subindo.ass
+			if dot := strings.LastIndexByte(base, '.'); dot > 0 && len(base)-dot <= 12 {
 				subtitleBases[base[:dot]] = struct{}{}
 			}
 		}

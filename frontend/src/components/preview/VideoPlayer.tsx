@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ASS from 'assjs';
 import Hls from 'hls.js';
 import {
   Check,
@@ -66,6 +67,8 @@ function buildHLSPlaylistURL(baseUrl: string, startSec: number, prevQuality?: st
 
 export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const assContainerRef = useRef<HTMLDivElement>(null);
+  const assInstanceRef = useRef<ASS | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrubberRef = useRef<HTMLDivElement>(null);
@@ -82,6 +85,8 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
   const [activeSubId, setActiveSubId] = useState<string>('off');
   const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [assRenderMode, setAssRenderMode] = useState<'styled' | 'vtt'>('styled');
+  const [assFallbackVtt, setAssFallbackVtt] = useState(false);
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -314,7 +319,99 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     attachSource(opt, savedTime, wasPlaying, prevQ);
   };
 
-  // Sync subtitle <track> mode
+  const activeSubtitle = useMemo(
+    () => info?.subtitles.find((s) => s.id === activeSubId) || null,
+    [info, activeSubId],
+  );
+  const isAssTrack = activeSubtitle ? activeSubtitle.format === 'ass' || activeSubtitle.format === 'ssa' : false;
+  const useStyledAss = isAssTrack && assRenderMode === 'styled' && !assFallbackVtt;
+
+  useEffect(() => {
+    setAssFallbackVtt(false);
+  }, [activeSubId]);
+
+  // Mount & sync Full Styled ASS/SSA renderer (assjs) with automatic WebVTT fallback
+  useEffect(() => {
+    if (assInstanceRef.current) {
+      try {
+        assInstanceRef.current.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+      assInstanceRef.current = null;
+    }
+
+    if (!useStyledAss || !activeSubtitle) return;
+    const video = videoRef.current;
+    const container = assContainerRef.current;
+    if (!video || !container) return;
+
+    const controller = new AbortController();
+    const rawSubUrl = publicShareToken
+      ? api.publicShareSubtitleUrl(publicShareToken, activeSubtitle.relPath, true)
+      : api.videoSubtitleUrl(mountId || '', activeSubtitle.relPath, true);
+
+    let onMeta: (() => void) | null = null;
+
+    fetch(rawSubUrl, { credentials: 'include', signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
+      .then((content) => {
+        if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
+        const mountAss = () => {
+          if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
+          if (assInstanceRef.current) {
+            try {
+              assInstanceRef.current.destroy();
+            } catch {
+              // ignore cleanup error
+            }
+            assInstanceRef.current = null;
+          }
+          try {
+            assInstanceRef.current = new ASS(content, videoRef.current, {
+              container: assContainerRef.current,
+              resampling: 'video_height',
+            });
+          } catch (err) {
+            console.warn('Styled ASS renderer failed, falling back to WebVTT:', err);
+            setAssFallbackVtt(true);
+          }
+        };
+
+        const v = videoRef.current;
+        if (v.readyState >= 1 && v.videoWidth > 0) {
+          mountAss();
+        } else {
+          onMeta = mountAss;
+          v.addEventListener('loadedmetadata', mountAss, { once: true });
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        console.warn('Styled ASS renderer failed, falling back to WebVTT:', err);
+        setAssFallbackVtt(true);
+      });
+
+    return () => {
+      controller.abort();
+      if (onMeta && videoRef.current) {
+        videoRef.current.removeEventListener('loadedmetadata', onMeta);
+      }
+      if (assInstanceRef.current) {
+        try {
+          assInstanceRef.current.destroy();
+        } catch {
+          // ignore cleanup error
+        }
+        assInstanceRef.current = null;
+      }
+    };
+  }, [useStyledAss, activeSubtitle, mountId, publicShareToken]);
+
+  // Sync native HTML5 <track> mode (hidden whenever styled ASS overlay is active to prevent double captions)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -322,9 +419,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     for (let i = 0; i < tracks.length; i++) {
       const tr = tracks[i];
       const match = info?.subtitles[i];
-      tr.mode = match && match.id === activeSubId ? 'showing' : 'hidden';
+      tr.mode = !useStyledAss && match && match.id === activeSubId ? 'showing' : 'hidden';
     }
-  }, [activeSubId, info]);
+  }, [activeSubId, info, useStyledAss]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -563,7 +660,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           </span>
           {info && info.subtitles.length > 0 && (
             <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-code text-[10px] font-bold">
-              CC ({info.subtitles.length})
+              {useStyledAss ? 'ASS Styled' : `CC (${info.subtitles.length})`}
             </span>
           )}
         </div>
@@ -577,51 +674,60 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             : 'relative flex-1 bg-black flex items-center justify-center min-h-[240px] overflow-hidden'
         }
       >
-        <video
-          ref={videoRef}
-          onClick={() => {
-            togglePlay();
-            if (isFullscreen) bumpControlsVisibility();
-          }}
-          onDoubleClick={toggleFullscreen}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onTimeUpdate={(e) => {
-            const v = e.currentTarget;
-            setCurrentTime(v.currentTime);
-            if (v.buffered.length > 0) {
-              setBufferedEnd(v.buffered.end(v.buffered.length - 1));
-            }
-          }}
-          onDurationChange={(e) => {
-            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-              setDuration(e.currentTarget.duration);
-            }
-          }}
-          playsInline
-          preload="auto"
-          crossOrigin="use-credentials"
+        <div
+          ref={assContainerRef}
           className={
             isFullscreen
-              ? `w-full h-full max-w-none max-h-none object-contain ${hudVisible ? 'cursor-pointer' : 'cursor-none'}`
-              : 'w-full h-full max-h-[65vh] object-contain cursor-pointer'
+              ? 'relative w-full h-full flex items-center justify-center'
+              : 'relative w-full h-full max-h-[65vh] flex items-center justify-center'
           }
         >
-          {info?.subtitles.map((sub) => (
-            <track
-              key={sub.id}
-              kind="subtitles"
-              label={sub.label}
-              srcLang={sub.lang}
-              src={
-                publicShareToken
-                  ? api.publicShareSubtitleUrl(publicShareToken, sub.relPath)
-                  : api.videoSubtitleUrl(mountId || '', sub.relPath)
+          <video
+            ref={videoRef}
+            onClick={() => {
+              togglePlay();
+              if (isFullscreen) bumpControlsVisibility();
+            }}
+            onDoubleClick={toggleFullscreen}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget;
+              setCurrentTime(v.currentTime);
+              if (v.buffered.length > 0) {
+                setBufferedEnd(v.buffered.end(v.buffered.length - 1));
               }
-              default={sub.id === activeSubId}
-            />
-          ))}
-        </video>
+            }}
+            onDurationChange={(e) => {
+              if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                setDuration(e.currentTarget.duration);
+              }
+            }}
+            playsInline
+            preload="auto"
+            crossOrigin="use-credentials"
+            className={
+              isFullscreen
+                ? `w-full h-full max-w-none max-h-none object-contain ${hudVisible ? 'cursor-pointer' : 'cursor-none'}`
+                : 'w-full h-full max-h-[65vh] object-contain cursor-pointer'
+            }
+          >
+            {info?.subtitles.map((sub) => (
+              <track
+                key={sub.id}
+                kind="subtitles"
+                label={sub.label}
+                srcLang={sub.lang}
+                src={
+                  publicShareToken
+                    ? api.publicShareSubtitleUrl(publicShareToken, sub.relPath)
+                    : api.videoSubtitleUrl(mountId || '', sub.relPath)
+                }
+                default={!useStyledAss && sub.id === activeSubId}
+              />
+            ))}
+          </video>
+        </div>
 
         {(loadingInfo || switchingQuality) && (
           <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 pointer-events-none">
@@ -700,12 +806,12 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         {/* Subtitle Picker Popover */}
         {subMenuOpen && info && (
           <div
-            className={`absolute right-32 ${
+            className={`absolute right-4 sm:right-32 ${
               isFullscreen ? 'bottom-28' : 'bottom-4'
-            } z-30 w-56 rounded-xl border border-[#334155] bg-[#131826]/95 p-2 shadow-2xl`}
+            } z-30 w-64 rounded-xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2 shadow-2xl`}
           >
             <div className="px-2 pb-1.5 mb-1 border-b border-[#232B3E] text-xs font-bold text-white">
-              Subtitles (Sidecar .srt / .vtt)
+              Subtitles (.ass / .srt / .vtt)
             </div>
             <button
               onClick={() => {
@@ -719,21 +825,63 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               <span>Off</span>
               {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-blue-400" />}
             </button>
-            {info.subtitles.map((sub) => (
-              <button
-                key={sub.id}
-                onClick={() => {
-                  setActiveSubId(sub.id);
-                  setSubMenuOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
-                  activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
-                }`}
-              >
-                <span className="truncate">{sub.label}</span>
-                {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
-              </button>
-            ))}
+            {info.subtitles.map((sub) => {
+              const isAss = sub.format === 'ass' || sub.format === 'ssa';
+              return (
+                <button
+                  key={sub.id}
+                  onClick={() => {
+                    setActiveSubId(sub.id);
+                    setSubMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
+                    activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                  }`}
+                >
+                  <span className="truncate">{sub.label}</span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-1.5 py-0.2 rounded font-mono-code text-[9px] uppercase font-bold ${
+                        isAss
+                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
+                          : 'bg-slate-700/60 text-slate-300'
+                      }`}
+                    >
+                      {sub.format}
+                    </span>
+                    {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                  </span>
+                </button>
+              );
+            })}
+            {isAssTrack && (
+              <div className="mt-1.5 pt-1.5 border-t border-[#232B3E] flex items-center justify-between px-2 text-[11px]">
+                <span className="text-slate-400">ASS Renderer</span>
+                <div className="inline-flex rounded-md bg-[#0B0F1A] border border-[#232B3E] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssFallbackVtt(false);
+                      setAssRenderMode('styled');
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                      useStyledAss ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Styled
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAssRenderMode('vtt')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                      !useStyledAss ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Simple VTT
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

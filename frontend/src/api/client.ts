@@ -194,8 +194,11 @@ export const api = {
     apiFetch<{ trickplay: TrickplayMeta }>(
       `/api/v1/media/video/trickplay?${new URLSearchParams({ mount, path }).toString()}`,
     ),
-  videoSubtitleUrl: (mount: string, relPath: string) =>
-    `/api/v1/media/video/subtitles?${new URLSearchParams({ mount, path: relPath }).toString()}`,
+  videoSubtitleUrl: (mount: string, relPath: string, raw = false) => {
+    const q = new URLSearchParams({ mount, path: relPath });
+    if (raw) q.set('raw', '1');
+    return `/api/v1/media/video/subtitles?${q.toString()}`;
+  },
   videoStop: (key: string, quality = '') =>
     fetch('/api/v1/media/video/stop', {
       method: 'POST',
@@ -371,8 +374,11 @@ export const api = {
     apiFetch<{ trickplay: TrickplayMeta }>(
       `/api/v1/public/shares/${encodeURIComponent(token)}/video/trickplay?${new URLSearchParams({ path }).toString()}`,
     ),
-  publicShareSubtitleUrl: (token: string, relPath: string) =>
-    `/api/v1/public/shares/${encodeURIComponent(token)}/video/subtitles?${new URLSearchParams({ path: relPath }).toString()}`,
+  publicShareSubtitleUrl: (token: string, relPath: string, raw = false) => {
+    const q = new URLSearchParams({ path: relPath });
+    if (raw) q.set('raw', '1');
+    return `/api/v1/public/shares/${encodeURIComponent(token)}/video/subtitles?${q.toString()}`;
+  },
   publicShareVideoStop: (token: string, key: string, quality = '') =>
     fetch(`/api/v1/public/shares/${encodeURIComponent(token)}/video/stop`, {
       method: 'POST',

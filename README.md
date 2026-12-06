@@ -67,7 +67,7 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
   - Downscaled tiers stream on-demand via 2-second HLS segments (`hls.js`) with playlist pre-warming, fast input seeking (`-ss`), instant worker cancellation on quality switch/close, and seamless timestamp preservation.
 - **Automatic GPU Hardware Acceleration**: Probes available encoders at startup in priority order (`h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_vaapi` → `h264_videotoolbox` → `libx264 superfast+zerolatency` fallback), with concurrent transcode semaphores and automatic idle worker + LRU cache cleanup.
 - **16:9 Timeline Hover & Touch Thumbnail Preview (Trickplay)**: Generates cached `10×10` JPEG sprite sheets (`160×90` frames) using single-threaded keyframe-only decoding (`-skip_frame nokey`) for instant, 0 ms timeline scrubbing previews without competing with video playback.
-- **Sidecar Subtitles**: Automatically discovers adjacent `.srt` and `.vtt` subtitle tracks and converts `.srt` to WebVTT on the fly with instant `CC` toggling.
+- **Sidecar Subtitles (`.ass` / `.ssa` / `.srt` / `.vtt`)**: Automatically discovers adjacent `.ass`, `.ssa`, `.srt`, and `.vtt` subtitle tracks (including UTF-8 and UTF-16 BOM encoding). Renders full styled `.ass`/`.ssa` subtitles (colors, outlines, shadows, top/bottom typesetting & positioning via `assjs`) directly over the video with 1-click **Styled / Simple VTT** switching and automatic pure-Go WebVTT fallback.
 - **Mobile Smart Auto**: Defaults mobile or constrained connections to `480p` / `360p` to save cellular bandwidth while allowing instant switching at any time.
 
 ### Integrated CodeMirror 6 Editor & Previews
