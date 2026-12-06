@@ -40,6 +40,12 @@ var (
 	ErrEngineMissing    = errors.New("required download engine is not installed on server")
 )
 
+type SubtitleTarget struct {
+	Lang string `json:"lang"`
+	URL  string `json:"url"`
+	Ext  string `json:"ext,omitempty"`
+}
+
 type Task struct {
 	ID              string            `json:"id"`
 	UserID          string            `json:"userId"`
@@ -53,6 +59,10 @@ type Task struct {
 	ResultPath      string            `json:"resultPath,omitempty"`
 	Quality         string            `json:"quality"`
 	AudioOnly       bool              `json:"audioOnly"`
+	SubtitleLangs   string            `json:"subtitleLangs,omitempty"`
+	SubtitleAuto    bool              `json:"subtitleAuto,omitempty"`
+	SubtitleURL     string            `json:"subtitleUrl,omitempty"`
+	SubtitleTargets []SubtitleTarget  `json:"subtitleTargets,omitempty"`
 	Headers         map[string]string `json:"-"`
 	Status          Status            `json:"status"`
 	DownloadedBytes int64             `json:"downloadedBytes"`
@@ -93,9 +103,13 @@ type EnqueueRequest struct {
 	URL            string
 	Engine         string // "auto" | "http" | "stream" | "ytdlp"
 	Filename       string
-	Quality        string // "best" | "1080p" | "720p" | "480p" | "360p" | "audio-mp3" | "audio-m4a"
-	AudioOnly      bool
-	Headers        map[string]string
+	Quality         string // "best" | "1080p" | "720p" | "480p" | "360p" | "audio-mp3" | "audio-m4a"
+	AudioOnly       bool
+	SubtitleLangs   string // comma-separated language codes for yt-dlp (e.g. "id,en")
+	SubtitleAuto    bool
+	SubtitleURL     string // optional direct .ass/.ssa/.srt/.vtt URL to save alongside video
+	SubtitleTargets []SubtitleTarget
+	Headers         map[string]string
 }
 
 type ManagerConfig struct {
@@ -315,24 +329,64 @@ func (m *Manager) Enqueue(ctx context.Context, req EnqueueRequest) (*Task, error
 		}
 	}
 
+	// Validate optional external / detected subtitle URLs through the exact same SSRF guard.
+	cleanSubLangs := sanitizeSubtitleLangs(req.SubtitleLangs)
+	cleanSubURL := strings.TrimSpace(req.SubtitleURL)
+	if cleanSubURL != "" {
+		su, serr := ValidateURL(ctx, cleanSubURL, m.cfg.AllowPrivateIPs)
+		if serr != nil {
+			return nil, fmt.Errorf("subtitle URL rejected: %w", serr)
+		}
+		cleanSubURL = su.String()
+	}
+	var cleanSubTargets []SubtitleTarget
+	for _, st := range req.SubtitleTargets {
+		if len(cleanSubTargets) >= 12 {
+			break
+		}
+		rawSub := strings.TrimSpace(st.URL)
+		if rawSub == "" {
+			continue
+		}
+		su, serr := ValidateURL(ctx, rawSub, m.cfg.AllowPrivateIPs)
+		if serr != nil {
+			return nil, fmt.Errorf("subtitle URL rejected: %w", serr)
+		}
+		cleanSubTargets = append(cleanSubTargets, SubtitleTarget{
+			Lang: sanitizeSubLangCode(st.Lang),
+			URL:  su.String(),
+			Ext:  inferSubExtFromURL(su.String(), st.Ext),
+		})
+	}
+	subTargetsJSON := "[]"
+	if len(cleanSubTargets) > 0 {
+		if b, err := json.Marshal(cleanSubTargets); err == nil {
+			subTargetsJSON = string(b)
+		}
+	}
+
 	customFilename := sanitizeFilename(req.Filename)
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	t := &Task{
-		ID:        uuid.NewString(),
-		UserID:    req.UserID,
-		MountID:   req.MountID,
-		MountName: req.MountName,
-		TargetDir: cleanDir,
-		URL:       u.String(),
-		Engine:    engine,
-		Filename:  customFilename,
-		Quality:   quality,
-		AudioOnly: audioOnly,
-		Headers:   cleanHeaders,
-		Status:    StatusQueued,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:              uuid.NewString(),
+		UserID:          req.UserID,
+		MountID:         req.MountID,
+		MountName:       req.MountName,
+		TargetDir:       cleanDir,
+		URL:             u.String(),
+		Engine:          engine,
+		Filename:        customFilename,
+		Quality:         quality,
+		AudioOnly:       audioOnly,
+		SubtitleLangs:   cleanSubLangs,
+		SubtitleAuto:    req.SubtitleAuto,
+		SubtitleURL:     cleanSubURL,
+		SubtitleTargets: cleanSubTargets,
+		Headers:         cleanHeaders,
+		Status:          StatusQueued,
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 
 	_, err = m.db.ExecContext(ctx, `
@@ -340,10 +394,12 @@ func (m *Manager) Enqueue(ctx context.Context, req EnqueueRequest) (*Task, error
 			id, user_id, mount_id, target_dir, url, engine, resolved_engine, filename,
 			result_path, quality, audio_only, headers_json, status, downloaded_bytes,
 			total_bytes, speed_bps, progress, etag, last_modified, resumable, error,
-			created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, ?, 'queued', 0, 0, 0, 0, '', '', 0, '', ?, ?, '')
+			created_at, updated_at, completed_at,
+			subtitle_langs, subtitle_auto, subtitle_url, subtitle_targets_json
+		) VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, ?, 'queued', 0, 0, 0, 0, '', '', 0, '', ?, ?, '', ?, ?, ?, ?)
 	`, t.ID, t.UserID, t.MountID, t.TargetDir, t.URL, t.Engine, t.Filename,
-		t.Quality, boolInt(t.AudioOnly), headersJSON, now, now)
+		t.Quality, boolInt(t.AudioOnly), headersJSON, now, now,
+		t.SubtitleLangs, boolInt(t.SubtitleAuto), t.SubtitleURL, subTargetsJSON)
 	if err != nil {
 		return nil, fmt.Errorf("create download task: %w", err)
 	}
@@ -359,7 +415,8 @@ func (m *Manager) List(ctx context.Context, userID string, includeAll bool) ([]T
 		       d.url, d.engine, d.resolved_engine, d.filename, d.result_path, d.quality,
 		       d.audio_only, d.headers_json, d.status, d.downloaded_bytes, d.total_bytes,
 		       d.speed_bps, d.progress, d.etag, d.last_modified, d.resumable, d.error,
-		       d.created_at, d.updated_at, d.completed_at
+		       d.created_at, d.updated_at, d.completed_at,
+		       d.subtitle_langs, d.subtitle_auto, d.subtitle_url, d.subtitle_targets_json
 		FROM download_tasks d
 		LEFT JOIN mounts mo ON mo.id = d.mount_id
 	`
@@ -393,7 +450,8 @@ func (m *Manager) Get(ctx context.Context, id string) (*Task, error) {
 		       d.url, d.engine, d.resolved_engine, d.filename, d.result_path, d.quality,
 		       d.audio_only, d.headers_json, d.status, d.downloaded_bytes, d.total_bytes,
 		       d.speed_bps, d.progress, d.etag, d.last_modified, d.resumable, d.error,
-		       d.created_at, d.updated_at, d.completed_at
+		       d.created_at, d.updated_at, d.completed_at,
+		       d.subtitle_langs, d.subtitle_auto, d.subtitle_url, d.subtitle_targets_json
 		FROM download_tasks d
 		LEFT JOIN mounts mo ON mo.id = d.mount_id
 		WHERE d.id = ?
@@ -710,11 +768,13 @@ type taskScanner interface {
 
 func scanTask(s taskScanner) (Task, error) {
 	var (
-		t           Task
-		audioInt    int
-		resumInt    int
-		headersJSON string
-		statusStr   string
+		t              Task
+		audioInt       int
+		resumInt       int
+		subAutoInt     int
+		headersJSON    string
+		subTargetsJSON string
+		statusStr      string
 	)
 	err := s.Scan(
 		&t.ID, &t.UserID, &t.MountID, &t.MountName, &t.TargetDir,
@@ -722,12 +782,14 @@ func scanTask(s taskScanner) (Task, error) {
 		&audioInt, &headersJSON, &statusStr, &t.DownloadedBytes, &t.TotalBytes,
 		&t.SpeedBps, &t.Progress, &t.ETag, &t.LastModified, &resumInt, &t.Error,
 		&t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+		&t.SubtitleLangs, &subAutoInt, &t.SubtitleURL, &subTargetsJSON,
 	)
 	if err != nil {
 		return t, err
 	}
 	t.AudioOnly = audioInt == 1
 	t.Resumable = resumInt == 1
+	t.SubtitleAuto = subAutoInt == 1
 	t.Status = Status(statusStr)
 	if headersJSON != "" && headersJSON != "{}" {
 		var hdrs map[string]string
@@ -735,10 +797,52 @@ func scanTask(s taskScanner) (Task, error) {
 			t.Headers = hdrs
 		}
 	}
+	if subTargetsJSON != "" && subTargetsJSON != "[]" {
+		var targets []SubtitleTarget
+		if json.Unmarshal([]byte(subTargetsJSON), &targets) == nil {
+			t.SubtitleTargets = targets
+		}
+	}
 	if t.Status == StatusRunning && t.SpeedBps > 0 && t.TotalBytes > t.DownloadedBytes {
 		t.EtaSec = (t.TotalBytes - t.DownloadedBytes) / t.SpeedBps
 	}
 	return t, nil
+}
+
+func sanitizeSubtitleLangs(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, ",")
+	clean := make([]string, 0, len(parts))
+	for _, p := range parts {
+		c := sanitizeSubLangCode(p)
+		if c != "" {
+			clean = append(clean, c)
+		}
+		if len(clean) >= 12 {
+			break
+		}
+	}
+	return strings.Join(clean, ",")
+}
+
+func sanitizeSubLangCode(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 20 {
+			break
+		}
+	}
+	return b.String()
 }
 
 func boolInt(b bool) int {

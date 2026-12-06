@@ -105,15 +105,19 @@ func (s *Server) handleDownloadsList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDownloadsCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Mount     string            `json:"mount"`
-		TargetDir string            `json:"targetDir"`
-		URL       string            `json:"url"`
-		URLs      []string          `json:"urls"`
-		Engine    string            `json:"engine"`
-		Filename  string            `json:"filename"`
-		Quality   string            `json:"quality"`
-		AudioOnly bool              `json:"audioOnly"`
-		Headers   map[string]string `json:"headers"`
+		Mount           string                      `json:"mount"`
+		TargetDir       string                      `json:"targetDir"`
+		URL             string                      `json:"url"`
+		URLs            []string                    `json:"urls"`
+		Engine          string                      `json:"engine"`
+		Filename        string                      `json:"filename"`
+		Quality         string                      `json:"quality"`
+		AudioOnly       bool                        `json:"audioOnly"`
+		SubtitleLangs   string                      `json:"subtitleLangs"`
+		SubtitleAuto    bool                        `json:"subtitleAuto"`
+		SubtitleURL     string                      `json:"subtitleUrl"`
+		SubtitleTargets []downloader.SubtitleTarget `json:"subtitleTargets"`
+		Headers         map[string]string           `json:"headers"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -163,18 +167,22 @@ func (s *Server) handleDownloadsCreate(w http.ResponseWriter, r *http.Request) {
 			fn = body.Filename
 		}
 		task, err := s.downloads.Enqueue(r.Context(), downloader.EnqueueRequest{
-			UserID:         u.ID,
-			MountID:        m.ID,
-			MountRoot:      m.RootPath,
-			MountName:      m.Name,
-			FollowSymlinks: m.FollowSymlinks,
-			TargetDir:      targetDir,
-			URL:            rawURL,
-			Engine:         body.Engine,
-			Filename:       fn,
-			Quality:        body.Quality,
-			AudioOnly:      body.AudioOnly,
-			Headers:        body.Headers,
+			UserID:          u.ID,
+			MountID:         m.ID,
+			MountRoot:       m.RootPath,
+			MountName:       m.Name,
+			FollowSymlinks:  m.FollowSymlinks,
+			TargetDir:       targetDir,
+			URL:             rawURL,
+			Engine:          body.Engine,
+			Filename:        fn,
+			Quality:         body.Quality,
+			AudioOnly:       body.AudioOnly,
+			SubtitleLangs:   body.SubtitleLangs,
+			SubtitleAuto:    body.SubtitleAuto,
+			SubtitleURL:     body.SubtitleURL,
+			SubtitleTargets: body.SubtitleTargets,
+			Headers:         body.Headers,
 		})
 		if err != nil {
 			if len(created) == 0 {

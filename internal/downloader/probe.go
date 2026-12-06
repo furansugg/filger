@@ -1,22 +1,36 @@
 package downloader
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"path"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type QualityPreset struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+type ProbeSubtitle struct {
+	Lang    string   `json:"lang"`
+	Label   string   `json:"label"`
+	Formats []string `json:"formats,omitempty"`
+	Auto    bool     `json:"auto,omitempty"`
+	URL     string   `json:"url,omitempty"`
 }
 
 type ProbeResult struct {
@@ -34,6 +48,7 @@ type ProbeResult struct {
 	Thumbnail      string          `json:"thumbnail,omitempty"`
 	Extractor      string          `json:"extractor,omitempty"`
 	Qualities      []QualityPreset `json:"qualities,omitempty"`
+	Subtitles      []ProbeSubtitle `json:"subtitles,omitempty"`
 }
 
 var mediaSiteHosts = []string{
@@ -215,6 +230,10 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 	}
 
 	filename := inferFilenameFromResponse(resp, resp.Request.URL)
+	var siblingSubs []ProbeSubtitle
+	if isVideoDirectResponse(filename, ct) {
+		siblingSubs = m.probeSiblingVideoSubtitles(ctx, resp.Request.URL, headers)
+	}
 	return &ProbeResult{
 		URL:         finalURL,
 		Kind:        "direct",
@@ -224,6 +243,7 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 		TotalBytes:  totalBytes,
 		MimeType:    ct,
 		Resumable:   resumable,
+		Subtitles:   siblingSubs,
 	}, nil
 }
 
@@ -248,6 +268,11 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		return nil, fmt.Errorf("yt-dlp probe failed: %w", err)
 	}
 
+	type ytdlpSubFormat struct {
+		Ext  string `json:"ext"`
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	}
 	var parsed struct {
 		Title          string  `json:"title"`
 		Duration       float64 `json:"duration"`
@@ -259,6 +284,8 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		Formats        []struct {
 			Height int `json:"height"`
 		} `json:"formats"`
+		Subtitles         map[string][]ytdlpSubFormat `json:"subtitles"`
+		AutomaticCaptions map[string][]ytdlpSubFormat `json:"automatic_captions"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		return nil, fmt.Errorf("parse yt-dlp metadata: %w", err)
@@ -283,6 +310,67 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		name += ".mp4"
 	}
 
+	var subs []ProbeSubtitle
+	addSubMap := func(m map[string][]ytdlpSubFormat, isAuto bool) {
+		for lang, fmts := range m {
+			cleanLang := strings.TrimSpace(lang)
+			if cleanLang == "" || cleanLang == "live_chat" {
+				continue
+			}
+			// Keep priority auto-captions so sites like YouTube don't flood 150 auto-translate rows.
+			if isAuto && !isCommonAutoCaptionLang(cleanLang) {
+				continue
+			}
+			seen := make(map[string]struct{})
+			var extList []string
+			bestURL := ""
+			bestRank := 99
+			label := ""
+			for _, sf := range fmts {
+				ext := strings.ToLower(strings.TrimSpace(sf.Ext))
+				if sf.Name != "" && label == "" {
+					label = sf.Name
+				}
+				if ext == "" {
+					continue
+				}
+				if _, ok := seen[ext]; !ok {
+					seen[ext] = struct{}{}
+					extList = append(extList, ext)
+				}
+				r := subtitleExtRank(ext)
+				if sf.URL != "" && r < bestRank {
+					bestRank = r
+					bestURL = sf.URL
+				}
+			}
+			if len(extList) == 0 {
+				continue
+			}
+			sort.Slice(extList, func(i, j int) bool {
+				return subtitleExtRank(extList[i]) < subtitleExtRank(extList[j])
+			})
+			if label == "" {
+				label = friendlySubLang(cleanLang)
+			}
+			subs = append(subs, ProbeSubtitle{
+				Lang:    cleanLang,
+				Label:   label,
+				Formats: extList,
+				Auto:    isAuto,
+				URL:     bestURL,
+			})
+		}
+	}
+	addSubMap(parsed.Subtitles, false)
+	addSubMap(parsed.AutomaticCaptions, true)
+
+	// If yt-dlp didn't populate subtitles on a raw DASH/HLS manifest, also inspect the manifest directly.
+	if len(subs) == 0 && (kind == "dash" || kind == "hls") {
+		subs = m.probeManifestSubtitles(ctx, rawURL, kind, headers)
+	}
+	sortProbeSubtitles(subs)
+
 	return &ProbeResult{
 		URL:         rawURL,
 		Kind:        kind,
@@ -295,6 +383,7 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind st
 		Thumbnail:   parsed.Thumbnail,
 		Extractor:   parsed.Extractor,
 		Qualities:   defaultStreamQualities(maxH),
+		Subtitles:   subs,
 	}, nil
 }
 
@@ -351,6 +440,9 @@ func (m *Manager) probeStreamWithFFprobe(ctx context.Context, rawURL, kind strin
 		}
 	}
 
+	manifestSubs := m.probeManifestSubtitles(ctx, rawURL, kind, headers)
+	sortProbeSubtitles(manifestSubs)
+
 	return &ProbeResult{
 		URL:         rawURL,
 		Kind:        kind,
@@ -360,6 +452,7 @@ func (m *Manager) probeStreamWithFFprobe(ctx context.Context, rawURL, kind strin
 		Filename:    filename,
 		DurationSec: dur,
 		Qualities:   []QualityPreset{{ID: "best", Label: "Best Stream Copy (MP4)"}},
+		Subtitles:   manifestSubs,
 	}, nil
 }
 
@@ -423,4 +516,392 @@ func formatFFmpegHeaders(headers map[string]string) string {
 		b.WriteString("\r\n")
 	}
 	return b.String()
+}
+
+func subtitleExtRank(ext string) int {
+	switch strings.ToLower(ext) {
+	case "ass":
+		return 0
+	case "ssa":
+		return 1
+	case "srt":
+		return 2
+	case "vtt":
+		return 3
+	default:
+		return 10
+	}
+}
+
+func isCommonAutoCaptionLang(lang string) bool {
+	base := strings.ToLower(strings.SplitN(lang, "-", 2)[0])
+	switch base {
+	case "id", "en", "ja", "ko", "zh", "ms", "es", "fr", "de", "pt", "ar", "ru":
+		return true
+	default:
+		return false
+	}
+}
+
+func subLangPriority(lang string) int {
+	base := strings.ToLower(strings.SplitN(lang, "-", 2)[0])
+	switch base {
+	case "id", "ind", "ina":
+		return 0
+	case "en", "eng":
+		return 1
+	case "ja", "jpn":
+		return 2
+	case "ms", "msa":
+		return 3
+	case "ko", "kor":
+		return 4
+	case "zh", "chi", "zho":
+		return 5
+	default:
+		return 20
+	}
+}
+
+func sortProbeSubtitles(subs []ProbeSubtitle) {
+	sort.SliceStable(subs, func(i, j int) bool {
+		if subs[i].Auto != subs[j].Auto {
+			return !subs[i].Auto
+		}
+		pi, pj := subLangPriority(subs[i].Lang), subLangPriority(subs[j].Lang)
+		if pi != pj {
+			return pi < pj
+		}
+		return subs[i].Lang < subs[j].Lang
+	})
+}
+
+func friendlySubLang(code string) string {
+	base := strings.ToLower(strings.SplitN(strings.TrimSpace(code), "-", 2)[0])
+	switch base {
+	case "id", "ind", "ina":
+		return "Indonesian"
+	case "en", "eng":
+		return "English"
+	case "ja", "jpn":
+		return "Japanese"
+	case "ko", "kor":
+		return "Korean"
+	case "zh", "chi", "zho":
+		return "Chinese"
+	case "ms", "msa", "may":
+		return "Malay"
+	case "es", "spa":
+		return "Spanish"
+	case "fr", "fra":
+		return "French"
+	case "de", "deu", "ger":
+		return "German"
+	case "pt", "por":
+		return "Portuguese"
+	case "ru", "rus":
+		return "Russian"
+	case "ar", "ara":
+		return "Arabic"
+	case "th", "tha":
+		return "Thai"
+	case "vi", "vie":
+		return "Vietnamese"
+	default:
+		return strings.ToUpper(code)
+	}
+}
+
+func isVideoDirectResponse(filename, contentType string) bool {
+	if strings.HasPrefix(strings.ToLower(contentType), "video/") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(filename)) {
+	case ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts":
+		return true
+	default:
+		return false
+	}
+}
+
+// probeSiblingVideoSubtitles quickly checks (parallel HEAD, 1.5s budget) whether a direct HTTP
+// video URL has adjacent sidecar subtitle files (.ass/.id.ass/.en.ass/.srt/.vtt) on the same server.
+func (m *Manager) probeSiblingVideoSubtitles(ctx context.Context, videoURL *url.URL, headers map[string]string) []ProbeSubtitle {
+	if videoURL == nil || videoURL.Path == "" {
+		return nil
+	}
+	ext := path.Ext(videoURL.Path)
+	if ext == "" {
+		return nil
+	}
+	stemPath := strings.TrimSuffix(videoURL.Path, ext)
+	if stemPath == "" || strings.HasSuffix(stemPath, "/") {
+		return nil
+	}
+
+	type candidate struct {
+		suffix string
+		lang   string
+		subExt string
+	}
+	candidates := []candidate{
+		{".ass", "und", "ass"},
+		{".id.ass", "id", "ass"},
+		{".en.ass", "en", "ass"},
+		{".srt", "und", "srt"},
+		{".id.srt", "id", "srt"},
+		{".vtt", "und", "vtt"},
+	}
+
+	pctx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+	defer cancel()
+	client := NewSafeHTTPClient(m.cfg.AllowPrivateIPs, 1800*time.Millisecond)
+
+	var (
+		mu   sync.Mutex
+		wg   sync.WaitGroup
+		subs []ProbeSubtitle
+	)
+	for _, cand := range candidates {
+		wg.Add(1)
+		go func(c candidate) {
+			defer wg.Done()
+			u2 := *videoURL
+			u2.Path = stemPath + c.suffix
+			u2.RawPath = ""
+			req, err := http.NewRequestWithContext(pctx, http.MethodHead, u2.String(), nil)
+			if err != nil {
+				return
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FilgerDownloader/1.0)")
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return
+			}
+			ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+			if strings.Contains(ct, "text/html") || strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "video/") {
+				return
+			}
+			if resp.ContentLength > 15*1024*1024 {
+				return
+			}
+			label := friendlySubLang(c.lang)
+			if c.lang == "und" {
+				label = "Default"
+			}
+			mu.Lock()
+			subs = append(subs, ProbeSubtitle{
+				Lang:    c.lang,
+				Label:   label,
+				Formats: []string{c.subExt},
+				URL:     u2.String(),
+			})
+			mu.Unlock()
+		}(cand)
+	}
+	wg.Wait()
+	sortProbeSubtitles(subs)
+	return subs
+}
+
+var hlsAttrRe = regexp.MustCompile(`([A-Z0-9-]+)=("([^"]*)"|([^,]*))`)
+
+// probeManifestSubtitles inspects raw HLS (.m3u8) or DASH (.mpd) manifests for declared text/subtitle tracks.
+func (m *Manager) probeManifestSubtitles(ctx context.Context, rawURL, kind string, headers map[string]string) []ProbeSubtitle {
+	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	client := NewSafeHTTPClient(m.cfg.AllowPrivateIPs, 8*time.Second)
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FilgerDownloader/1.0)")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil || len(body) == 0 {
+		return nil
+	}
+	baseURL := resp.Request.URL
+
+	if kind == "hls" || strings.Contains(string(body[:min(128, len(body))]), "#EXTM3U") {
+		return parseHLSSubtitles(string(body), baseURL)
+	}
+	return parseDASHSubtitles(body, baseURL)
+}
+
+func parseHLSSubtitles(manifest string, baseURL *url.URL) []ProbeSubtitle {
+	var out []ProbeSubtitle
+	scanner := bufio.NewScanner(strings.NewReader(manifest))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "#EXT-X-MEDIA:") {
+			continue
+		}
+		attrs := make(map[string]string)
+		for _, match := range hlsAttrRe.FindAllStringSubmatch(line[len("#EXT-X-MEDIA:"):], -1) {
+			val := match[3]
+			if val == "" {
+				val = match[4]
+			}
+			attrs[match[1]] = val
+		}
+		if !strings.EqualFold(attrs["TYPE"], "SUBTITLES") {
+			continue
+		}
+		uri := strings.TrimSpace(attrs["URI"])
+		if uri == "" {
+			continue
+		}
+		resolved := resolveRelativeURL(baseURL, uri)
+		lang := strings.ToLower(strings.TrimSpace(attrs["LANGUAGE"]))
+		if lang == "" {
+			lang = "und"
+		}
+		label := strings.TrimSpace(attrs["NAME"])
+		if label == "" {
+			label = friendlySubLang(lang)
+		}
+		ext := inferSubExtFromURL(resolved, "vtt")
+		out = append(out, ProbeSubtitle{
+			Lang:    lang,
+			Label:   label,
+			Formats: []string{ext},
+			URL:     resolved,
+		})
+	}
+	return out
+}
+
+func parseDASHSubtitles(raw []byte, baseURL *url.URL) []ProbeSubtitle {
+	type dashRep struct {
+		MimeType string `xml:"mimeType,attr"`
+		BaseURL  string `xml:"BaseURL"`
+	}
+	type dashAdapt struct {
+		ContentType    string    `xml:"contentType,attr"`
+		MimeType       string    `xml:"mimeType,attr"`
+		Lang           string    `xml:"lang,attr"`
+		Label          string    `xml:"Label"`
+		BaseURL        string    `xml:"BaseURL"`
+		Representation []dashRep `xml:"Representation"`
+	}
+	type dashPeriod struct {
+		BaseURL       string      `xml:"BaseURL"`
+		AdaptationSet []dashAdapt `xml:"AdaptationSet"`
+	}
+	type dashMPD struct {
+		BaseURL string       `xml:"BaseURL"`
+		Period  []dashPeriod `xml:"Period"`
+	}
+
+	var mpd dashMPD
+	if err := xml.Unmarshal(raw, &mpd); err != nil {
+		return nil
+	}
+
+	var out []ProbeSubtitle
+	rootBase := baseURL
+	if strings.TrimSpace(mpd.BaseURL) != "" {
+		if u, err := url.Parse(resolveRelativeURL(baseURL, strings.TrimSpace(mpd.BaseURL))); err == nil {
+			rootBase = u
+		}
+	}
+
+	for _, period := range mpd.Period {
+		pBase := rootBase
+		if strings.TrimSpace(period.BaseURL) != "" {
+			if u, err := url.Parse(resolveRelativeURL(rootBase, strings.TrimSpace(period.BaseURL))); err == nil {
+				pBase = u
+			}
+		}
+		for _, adapt := range period.AdaptationSet {
+			ct := strings.ToLower(adapt.ContentType)
+			mt := strings.ToLower(adapt.MimeType)
+			isText := ct == "text" || strings.HasPrefix(mt, "text/") || strings.Contains(mt, "ttml") || strings.Contains(mt, "vtt")
+			if !isText {
+				for _, rep := range adapt.Representation {
+					rmt := strings.ToLower(rep.MimeType)
+					if strings.HasPrefix(rmt, "text/") || strings.Contains(rmt, "vtt") || strings.Contains(rmt, "ass") || strings.Contains(rmt, "srt") {
+						isText = true
+						break
+					}
+				}
+			}
+			if !isText {
+				continue
+			}
+
+			subRel := strings.TrimSpace(adapt.BaseURL)
+			for _, rep := range adapt.Representation {
+				if strings.TrimSpace(rep.BaseURL) != "" {
+					subRel = strings.TrimSpace(rep.BaseURL)
+					break
+				}
+			}
+			if subRel == "" {
+				continue
+			}
+			resolved := resolveRelativeURL(pBase, subRel)
+			lang := strings.ToLower(strings.TrimSpace(adapt.Lang))
+			if lang == "" {
+				lang = "und"
+			}
+			label := strings.TrimSpace(adapt.Label)
+			if label == "" {
+				label = friendlySubLang(lang)
+			}
+			ext := inferSubExtFromURL(resolved, "vtt")
+			out = append(out, ProbeSubtitle{
+				Lang:    lang,
+				Label:   label,
+				Formats: []string{ext},
+				URL:     resolved,
+			})
+		}
+	}
+	return out
+}
+
+func resolveRelativeURL(base *url.URL, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if base == nil || ref == "" {
+		return ref
+	}
+	ru, err := url.Parse(ref)
+	if err != nil {
+		return ref
+	}
+	return base.ResolveReference(ru).String()
+}
+
+func inferSubExtFromURL(rawURL, fallback string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fallback
+	}
+	ext := strings.TrimPrefix(strings.ToLower(path.Ext(u.Path)), ".")
+	switch ext {
+	case "ass", "ssa", "srt", "vtt":
+		return ext
+	default:
+		return fallback
+	}
 }

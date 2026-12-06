@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -479,5 +480,104 @@ func TestYtdlpInstallerSHA256Verification(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(binDir, localName))
 	if err != nil || !bytes.Equal(got, fakeBin) {
 		t.Fatalf("installed binary mismatch: err=%v len=%d", err, len(got))
+	}
+}
+
+func TestSubtitleAutoDetectionAndSidecarDownload(t *testing.T) {
+	// 1. Verify HLS & DASH manifest subtitle parsers
+	baseU, _ := url.Parse("https://cdn.example.com/anime/master.m3u8")
+	hlsManifest := `#EXTM3U
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Indonesian",LANGUAGE="id",URI="subs/ep01.id.ass"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs/ep01.en.vtt"
+`
+	hlsSubs := parseHLSSubtitles(hlsManifest, baseU)
+	if len(hlsSubs) != 2 || hlsSubs[0].URL != "https://cdn.example.com/anime/subs/ep01.id.ass" || hlsSubs[0].Formats[0] != "ass" {
+		t.Fatalf("unexpected HLS parsed subtitles: %+v", hlsSubs)
+	}
+
+	mpdBase, _ := url.Parse("https://cdn.example.com/dash/stream.mpd")
+	mpdXML := []byte(`<?xml version="1.0"?>
+<MPD><Period><AdaptationSet contentType="text" mimeType="text/vtt" lang="id"><Label>Indonesian</Label><Representation><BaseURL>sub/ep01.id.ass</BaseURL></Representation></AdaptationSet></Period></MPD>`)
+	dashSubs := parseDASHSubtitles(mpdXML, mpdBase)
+	if len(dashSubs) != 1 || dashSubs[0].URL != "https://cdn.example.com/dash/sub/ep01.id.ass" || dashSubs[0].Lang != "id" {
+		t.Fatalf("unexpected DASH parsed subtitles: %+v", dashSubs)
+	}
+
+	// 2. Verify Direct HTTP video probe auto-detects sibling .id.ass and Enqueue saves it matched to custom filename
+	assPayload := "[Script Info]\nTitle: Auto Sub\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Halo!\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/videos/ep01.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Content-Length", "16")
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write([]byte("0123456789abcdef"))
+			}
+		case "/videos/ep01.id.ass":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Length", strconv.Itoa(len(assPayload)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write([]byte(assPayload))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mountRoot := t.TempDir()
+	stagingDir := t.TempDir()
+	d, userID, mountID := setupTestDB(t, mountRoot)
+
+	mgr := NewManager(d.DB, ManagerConfig{
+		Enabled:         true,
+		StagingDir:      stagingDir,
+		AllowPrivateIPs: true,
+		ResolveMount: func(ctx context.Context, mID string) (string, bool, error) {
+			return mountRoot, false, nil
+		},
+	})
+	defer mgr.Close()
+
+	probe, err := mgr.ProbeURL(context.Background(), srv.URL+"/videos/ep01.mp4", nil)
+	if err != nil {
+		t.Fatalf("ProbeURL: %v", err)
+	}
+	if len(probe.Subtitles) != 1 || probe.Subtitles[0].Lang != "id" || probe.Subtitles[0].Formats[0] != "ass" {
+		t.Fatalf("expected auto-detected sibling .id.ass, got: %+v", probe.Subtitles)
+	}
+
+	subCh := mgr.Subscribe(userID)
+	defer mgr.Unsubscribe(userID, subCh)
+
+	_, err = mgr.Enqueue(context.Background(), EnqueueRequest{
+		UserID:    userID,
+		MountID:   mountID,
+		MountRoot: mountRoot,
+		MountName: "TestMount",
+		TargetDir: "/Anime",
+		URL:       srv.URL + "/videos/ep01.mp4",
+		Filename:  "Custom Title.mp4",
+		SubtitleTargets: []SubtitleTarget{
+			{Lang: probe.Subtitles[0].Lang, URL: probe.Subtitles[0].URL, Ext: probe.Subtitles[0].Formats[0]},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Enqueue with sibling subtitle: %v", err)
+	}
+
+	done := waitForStatus(t, subCh, StatusDone, 10*time.Second)
+	if done.ResultPath != "/Anime/Custom Title.mp4" {
+		t.Fatalf("unexpected ResultPath: %q", done.ResultPath)
+	}
+
+	savedSub, err := os.ReadFile(filepath.Join(mountRoot, "Anime", "Custom Title.id.ass"))
+	if err != nil {
+		t.Fatalf("expected auto-matched sidecar Custom Title.id.ass beside video: %v", err)
+	}
+	if string(savedSub) != assPayload {
+		t.Fatalf("sidecar subtitle content mismatch")
 	}
 }

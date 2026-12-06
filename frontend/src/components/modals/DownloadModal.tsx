@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -13,10 +14,18 @@ import {
   Music,
   Search,
   ShieldCheck,
+  Subtitles,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { DownloadProbeResult, DownloadStatusInfo, DownloadTask, Mount } from '../../api/types';
+import type {
+  DownloadProbeResult,
+  DownloadProbeSubtitle,
+  DownloadStatusInfo,
+  DownloadSubtitleTarget,
+  DownloadTask,
+  Mount,
+} from '../../api/types';
 import { useToastStore } from '../../stores/toastStore';
 import { formatBytes, formatDuration } from '../../utils/format';
 
@@ -96,10 +105,16 @@ export function DownloadModal({
   const [headerCookie, setHeaderCookie] = useState('');
   const [headerAuth, setHeaderAuth] = useState('');
 
+  const [selectedSubKeys, setSelectedSubKeys] = useState<string[]>([]);
+  const [externalSubUrl, setExternalSubUrl] = useState('');
+
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<DownloadProbeResult | null>(null);
   const [probeError, setProbeError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const lastAutoProbedRef = useRef('');
+
+  const subKey = (s: DownloadProbeSubtitle) => `${s.auto ? 'auto' : 'sub'}:${s.lang}:${s.url || ''}`;
 
   // Reset modal state whenever opened
   useEffect(() => {
@@ -119,8 +134,11 @@ export function DownloadModal({
     setHeaderUserAgent('');
     setHeaderCookie('');
     setHeaderAuth('');
+    setSelectedSubKeys([]);
+    setExternalSubUrl('');
     setProbe(null);
     setProbeError('');
+    lastAutoProbedRef.current = '';
   }, [open, defaultMount, defaultPath, initialUrl, writableMounts, mounts]);
 
   // Close on Escape
@@ -133,16 +151,65 @@ export function DownloadModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-
-  const buildHeaders = (): Record<string, string> | undefined => {
+  const buildHeaders = useCallback((): Record<string, string> | undefined => {
     const h: Record<string, string> = {};
     if (headerReferer.trim()) h.Referer = headerReferer.trim();
     if (headerUserAgent.trim()) h['User-Agent'] = headerUserAgent.trim();
     if (headerCookie.trim()) h.Cookie = headerCookie.trim();
     if (headerAuth.trim()) h.Authorization = headerAuth.trim();
     return Object.keys(h).length > 0 ? h : undefined;
-  };
+  }, [headerReferer, headerUserAgent, headerCookie, headerAuth]);
+
+  const runProbe = useCallback(
+    async (targetUrl: string) => {
+      const trimmed = targetUrl.trim();
+      if (!trimmed) return;
+      setProbing(true);
+      setProbeError('');
+      setProbe(null);
+      setSelectedSubKeys([]);
+      try {
+        const res = await api.downloadsProbe(trimmed, buildHeaders());
+        setProbe(res.probe);
+        if (res.probe.filename) {
+          setFilename((prev) => (prev.trim() ? prev : res.probe.filename));
+        }
+        // Smart auto-select detected manual subtitles (all if <=3, else prioritize id/en)
+        const subs = res.probe.subtitles || [];
+        const manual = subs.filter((s) => !s.auto);
+        if (manual.length > 0) {
+          const picked =
+            manual.length <= 3
+              ? manual
+              : manual.filter((s) => {
+                  const base = s.lang.toLowerCase().split('-')[0];
+                  return base === 'id' || base === 'ind' || base === 'en' || base === 'eng' || base === 'und';
+                });
+          setSelectedSubKeys((picked.length > 0 ? picked : manual.slice(0, 2)).map(subKey));
+        }
+      } catch (err) {
+        setProbeError(err instanceof Error ? err.message : 'Failed to inspect URL');
+      } finally {
+        setProbing(false);
+      }
+    },
+    [buildHeaders],
+  );
+
+  // Auto-inspect valid HTTP/HTTPS URLs shortly after paste/entry to detect metadata & subtitles immediately
+  useEffect(() => {
+    if (!open || mode !== 'single') return;
+    const trimmed = url.trim();
+    if (!/^https?:\/\/[^/\s]+\.[^/\s]+/i.test(trimmed)) return;
+    if (lastAutoProbedRef.current === trimmed) return;
+    const timer = window.setTimeout(() => {
+      lastAutoProbedRef.current = trimmed;
+      runProbe(trimmed);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [open, mode, url, runProbe]);
+
+  if (!open) return null;
 
   const parsedBatchUrls = batchUrls
     .split(/\r?\n/)
@@ -157,23 +224,13 @@ export function DownloadModal({
 
   const qualityOptions = probe?.qualities && probe.qualities.length > 0 ? probe.qualities : DEFAULT_QUALITY_OPTIONS;
 
-  const handleProbe = async () => {
-    const trimmed = url.trim();
-    if (!trimmed) return;
-    setProbing(true);
-    setProbeError('');
-    setProbe(null);
-    try {
-      const res = await api.downloadsProbe(trimmed, buildHeaders());
-      setProbe(res.probe);
-      if (res.probe.filename && !filename.trim()) {
-        setFilename(res.probe.filename);
-      }
-    } catch (err) {
-      setProbeError(err instanceof Error ? err.message : 'Failed to inspect URL');
-    } finally {
-      setProbing(false);
-    }
+  const handleProbe = () => {
+    lastAutoProbedRef.current = url.trim();
+    runProbe(url);
+  };
+
+  const toggleSubKey = (key: string) => {
+    setSelectedSubKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -189,6 +246,17 @@ export function DownloadModal({
 
     if (mode === 'single') {
       if (!url.trim()) return;
+      const chosenSubs = (probe?.subtitles || []).filter((s) => selectedSubKeys.includes(subKey(s)));
+      const subtitleLangs = Array.from(new Set(chosenSubs.map((s) => s.lang).filter((l) => l && l !== 'und'))).join(',');
+      const subtitleAuto = chosenSubs.some((s) => s.auto);
+      const subtitleTargets: DownloadSubtitleTarget[] = chosenSubs
+        .filter((s) => !!s.url)
+        .map((s) => ({
+          lang: s.lang,
+          url: s.url || '',
+          ext: s.formats?.[0] || '',
+        }));
+
       setSubmitting(true);
       try {
         const res = await api.downloadsCreate({
@@ -199,6 +267,10 @@ export function DownloadModal({
           filename: filename.trim() || undefined,
           quality: showQualityPicker ? quality : 'best',
           audioOnly: showQualityPicker ? isAudio : false,
+          subtitleLangs: !isAudio ? subtitleLangs || undefined : undefined,
+          subtitleAuto: !isAudio ? subtitleAuto : false,
+          subtitleUrl: !isAudio && externalSubUrl.trim() ? externalSubUrl.trim() : undefined,
+          subtitleTargets: !isAudio && subtitleTargets.length > 0 ? subtitleTargets : undefined,
           headers,
         });
         const created = res.downloads || (res.download ? [res.download] : []);
@@ -450,6 +522,71 @@ export function DownloadModal({
                   <span>{probe.engineHint}</span>
                 </div>
               )}
+
+              {/* Detected Subtitles Selector */}
+              {probe.subtitles && probe.subtitles.length > 0 && !quality.startsWith('audio-') && (
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1.5">
+                      <Subtitles className="w-3.5 h-3.5" />
+                      Subtitles Detected ({probe.subtitles.length}) • Auto-matched to video
+                    </span>
+                    <div className="flex items-center gap-2 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubKeys(probe.subtitles!.map(subKey))}
+                        className="text-blue-400 hover:underline font-semibold"
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubKeys([])}
+                        className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        None
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                    {probe.subtitles.map((sub) => {
+                      const key = subKey(sub);
+                      const checked = selectedSubKeys.includes(key);
+                      const topFmt = (sub.formats?.[0] || '').toUpperCase();
+                      const isAss = topFmt === 'ASS' || topFmt === 'SSA';
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => toggleSubKey(key)}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] border transition-colors ${
+                            checked
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 font-semibold'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3 text-emerald-400 shrink-0" />}
+                          <span>{sub.label}</span>
+                          {topFmt && (
+                            <span
+                              className={`px-1 py-0.2 rounded font-mono-code text-[9px] font-bold ${
+                                isAss
+                                  ? 'bg-purple-500/25 text-purple-300'
+                                  : 'bg-black/20 dark:bg-white/10 text-[var(--text-muted)]'
+                              }`}
+                            >
+                              {topFmt}
+                            </span>
+                          )}
+                          {sub.auto && (
+                            <span className="text-[9px] text-amber-300/90 font-mono-code">auto</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -538,6 +675,23 @@ export function DownloadModal({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {/* Optional External Subtitle URL (single mode, non-audio) */}
+          {mode === 'single' && !quality.startsWith('audio-') && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Subtitles className="w-3.5 h-3.5 text-purple-400" />
+                External Subtitle URL (Optional — .ass / .srt / .vtt)
+              </label>
+              <input
+                type="url"
+                value={externalSubUrl}
+                onChange={(e) => setExternalSubUrl(e.target.value)}
+                placeholder="https://example.com/episode-01.id.ass (auto-renamed to match video)"
+                className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+              />
             </div>
           )}
 

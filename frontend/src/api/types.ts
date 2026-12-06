@@ -206,6 +206,20 @@ export interface BackgroundJob {
 
 export type DownloadStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'canceled';
 
+export interface DownloadSubtitleTarget {
+  lang: string;
+  url: string;
+  ext?: string;
+}
+
+export interface DownloadProbeSubtitle {
+  lang: string;
+  label: string;
+  formats?: string[];
+  auto?: boolean;
+  url?: string;
+}
+
 export interface DownloadTask {
   id: string;
   userId: string;
@@ -219,6 +233,10 @@ export interface DownloadTask {
   resultPath?: string;
   quality: string;
   audioOnly: boolean;
+  subtitleLangs?: string;
+  subtitleAuto?: boolean;
+  subtitleUrl?: string;
+  subtitleTargets?: DownloadSubtitleTarget[];
   status: DownloadStatus;
   downloadedBytes: number;
   totalBytes: number;
@@ -261,6 +279,7 @@ export interface DownloadProbeResult {
   thumbnail?: string;
   extractor?: string;
   qualities?: { id: string; label: string }[];
+  subtitles?: DownloadProbeSubtitle[];
 }
 
 export interface PermissionRule {

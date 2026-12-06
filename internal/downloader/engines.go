@@ -51,6 +51,7 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 		}
 	}
 
+	var runErr error
 	switch chosen {
 	case "http":
 		t.ResolvedEngine = "http"
@@ -64,28 +65,32 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 				t.ResolvedEngine = "ytdlp"
 				m.persistProgress(*t)
 				m.broadcast(*t)
-				return m.runYtdlpDownload(ctx, ytNow, t, mountRoot, followSymlinks)
+				runErr = m.runYtdlpDownload(ctx, ytNow, t, mountRoot, followSymlinks)
+			} else {
+				t.ResolvedEngine = "ffmpeg"
+				m.persistProgress(*t)
+				m.broadcast(*t)
+				runErr = m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
 			}
-			t.ResolvedEngine = "ffmpeg"
-			m.persistProgress(*t)
-			m.broadcast(*t)
-			return m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
+		} else {
+			runErr = err
 		}
-		return err
 	case "ytdlp":
 		if ytdlpPath == "" {
 			if (kind == "dash" || kind == "hls") && m.cfg.FFmpegPath != "" {
 				t.ResolvedEngine = "ffmpeg"
 				m.persistProgress(*t)
 				m.broadcast(*t)
-				return m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
+				runErr = m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
+			} else {
+				return fmt.Errorf("%w: yt-dlp is not installed on the server (install yt-dlp in Downloads page or via CLI)", ErrEngineMissing)
 			}
-			return fmt.Errorf("%w: yt-dlp is not installed on the server (install yt-dlp in Downloads page or via CLI)", ErrEngineMissing)
+		} else {
+			t.ResolvedEngine = "ytdlp"
+			m.persistProgress(*t)
+			m.broadcast(*t)
+			runErr = m.runYtdlpDownload(ctx, ytdlpPath, t, mountRoot, followSymlinks)
 		}
-		t.ResolvedEngine = "ytdlp"
-		m.persistProgress(*t)
-		m.broadcast(*t)
-		return m.runYtdlpDownload(ctx, ytdlpPath, t, mountRoot, followSymlinks)
 	case "ffmpeg":
 		if m.cfg.FFmpegPath == "" {
 			return fmt.Errorf("%w: FFmpeg is not installed on the server (required for DASH/HLS stream downloads)", ErrEngineMissing)
@@ -93,10 +98,20 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 		t.ResolvedEngine = "ffmpeg"
 		m.persistProgress(*t)
 		m.broadcast(*t)
-		return m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
+		runErr = m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
 	default:
 		return errors.New("unknown download engine")
 	}
+
+	if runErr != nil {
+		return runErr
+	}
+
+	// Best-effort download of any selected direct/manifest/external sidecar subtitles matched to final video stem.
+	if !t.AudioOnly && (t.SubtitleURL != "" || len(t.SubtitleTargets) > 0) {
+		m.downloadSidecarSubtitles(ctx, t, mountRoot, followSymlinks)
+	}
+	return nil
 }
 
 func (m *Manager) maxBytesLimit() int64 {
@@ -363,6 +378,18 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		args = append(args, "--postprocessor-args", "Merger:-movflags +faststart")
 	}
 
+	// Download selected sidecar subtitles alongside video (preferring .ass/.ssa/.srt/.vtt for Filger's styled player).
+	if !t.AudioOnly && t.SubtitleLangs != "" {
+		args = append(args,
+			"--write-subs",
+			"--sub-langs", t.SubtitleLangs,
+			"--sub-format", "ass/ssa/srt/vtt/best",
+		)
+		if t.SubtitleAuto {
+			args = append(args, "--write-auto-subs")
+		}
+	}
+
 	for k, v := range t.Headers {
 		args = append(args, "--add-header", fmt.Sprintf("%s:%s", k, v))
 	}
@@ -438,19 +465,25 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		return fmt.Errorf("yt-dlp failed: %s", errMsg)
 	}
 
-	// Pick largest non-part output file produced inside staging dir.
+	// Pick largest non-part media output file produced inside staging dir, plus collect any sidecar subtitles.
 	entries, err := os.ReadDir(stageDir)
 	if err != nil {
 		return err
 	}
 	var bestFile string
 	var bestSize int64 = -1
+	var subFiles []string
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
 		name := e.Name()
 		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") {
+			continue
+		}
+		extLower := strings.ToLower(filepath.Ext(name))
+		if extLower == ".ass" || extLower == ".ssa" || extLower == ".srt" || extLower == ".vtt" {
+			subFiles = append(subFiles, filepath.Join(stageDir, name))
 			continue
 		}
 		if st, serr := e.Info(); serr == nil && st.Size() > bestSize {
@@ -481,6 +514,26 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 	}
 	t.Filename = finalName
 	t.ResultPath = resultVirtual
+
+	// Move any yt-dlp downloaded subtitle files next to the final video, renamed to match finalName's exact stem!
+	videoBaseStem := strings.TrimSuffix(filepath.Base(bestFile), filepath.Ext(bestFile))
+	finalStem := strings.TrimSuffix(finalName, path.Ext(finalName))
+	for _, sf := range subFiles {
+		subBase := filepath.Base(sf)
+		subExt := strings.ToLower(filepath.Ext(subBase))
+		subStem := strings.TrimSuffix(subBase, filepath.Ext(subBase))
+		langSuffix := ""
+		if strings.HasPrefix(strings.ToLower(subStem), strings.ToLower(videoBaseStem)+".") {
+			langSuffix = subStem[len(videoBaseStem)+1:]
+		} else if dot := strings.LastIndexByte(subStem, '.'); dot > 0 && len(subStem)-dot <= 16 {
+			langSuffix = subStem[dot+1:]
+		}
+		targetSubName := finalStem + subExt
+		if cleanLang := sanitizeSubLangCode(langSuffix); cleanLang != "" {
+			targetSubName = finalStem + "." + cleanLang + subExt
+		}
+		_, _, _ = placeFinishedFile(sf, mountRoot, t.TargetDir, targetSubName, followSymlinks)
+	}
 	return nil
 }
 
@@ -722,4 +775,100 @@ func parseFloatInt64(raw string) int64 {
 		return 0
 	}
 	return int64(f)
+}
+
+// downloadSidecarSubtitles fetches any explicit external SubtitleURL or detected direct/manifest
+// SubtitleTargets via SSRF-safe HTTP and places them beside the saved video with matching basenames.
+func (m *Manager) downloadSidecarSubtitles(ctx context.Context, t *Task, mountRoot string, followSymlinks bool) {
+	finalStem := strings.TrimSuffix(t.Filename, path.Ext(t.Filename))
+	if finalStem == "" {
+		return
+	}
+
+	// Build unified target list (avoiding duplicating targets yt-dlp already fetched natively).
+	targets := make([]SubtitleTarget, 0, len(t.SubtitleTargets)+1)
+	if t.ResolvedEngine != "ytdlp" || t.SubtitleLangs == "" {
+		targets = append(targets, t.SubtitleTargets...)
+	}
+	if t.SubtitleURL != "" {
+		targets = append(targets, SubtitleTarget{
+			Lang: "",
+			URL:  t.SubtitleURL,
+			Ext:  inferSubExtFromURL(t.SubtitleURL, "ass"),
+		})
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	sctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	client := NewSafeHTTPClient(m.cfg.AllowPrivateIPs, 30*time.Second)
+
+	absDir, _, err := filgerfs.ResolveSafePath(mountRoot, t.TargetDir, followSymlinks)
+	if err != nil {
+		return
+	}
+
+	for idx, st := range targets {
+		if sctx.Err() != nil {
+			return
+		}
+		req, err := http.NewRequestWithContext(sctx, http.MethodGet, st.URL, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FilgerDownloader/1.0)")
+		for k, v := range t.Headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			continue
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 15*1024*1024))
+		_ = resp.Body.Close()
+		if rerr != nil || len(data) == 0 {
+			continue
+		}
+
+		// Determine subtitle extension from target hint, Content-Disposition, or content signature.
+		ext := strings.TrimPrefix(strings.ToLower(st.Ext), ".")
+		if ext != "ass" && ext != "ssa" && ext != "srt" && ext != "vtt" {
+			fn := inferFilenameFromResponse(resp, resp.Request.URL)
+			ext = strings.TrimPrefix(strings.ToLower(path.Ext(fn)), ".")
+		}
+		if ext != "ass" && ext != "ssa" && ext != "srt" && ext != "vtt" {
+			head := string(data[:min(256, len(data))])
+			switch {
+			case strings.Contains(head, "[Script Info]") || strings.Contains(head, "[V4+ Styles]"):
+				ext = "ass"
+			case strings.Contains(head, "WEBVTT"):
+				ext = "vtt"
+			default:
+				ext = "srt"
+			}
+		}
+
+		subName := finalStem + "." + ext
+		if cleanLang := sanitizeSubLangCode(st.Lang); cleanLang != "" && !strings.EqualFold(cleanLang, "und") {
+			subName = finalStem + "." + cleanLang + "." + ext
+		}
+		// Skip if yt-dlp already wrote an identical sidecar file.
+		if _, statErr := os.Stat(filepath.Join(absDir, subName)); statErr == nil && st.URL != t.SubtitleURL {
+			continue
+		}
+
+		tmpSub := filepath.Join(m.cfg.StagingDir, fmt.Sprintf("%s-sub-%d.%s", t.ID, idx, ext))
+		if werr := os.WriteFile(tmpSub, data, 0o640); werr != nil {
+			continue
+		}
+		if _, _, perr := placeFinishedFile(tmpSub, mountRoot, t.TargetDir, subName, followSymlinks); perr != nil {
+			_ = os.Remove(tmpSub)
+		}
+	}
 }

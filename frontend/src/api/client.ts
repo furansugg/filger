@@ -315,6 +315,10 @@ export const api = {
     filename?: string;
     quality?: string;
     audioOnly?: boolean;
+    subtitleLangs?: string;
+    subtitleAuto?: boolean;
+    subtitleUrl?: string;
+    subtitleTargets?: { lang: string; url: string; ext?: string }[];
     headers?: Record<string, string>;
   }) =>
     apiFetch<{ download?: DownloadTask; downloads: DownloadTask[] }>('/api/v1/downloads', {
