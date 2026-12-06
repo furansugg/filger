@@ -146,6 +146,7 @@ type Manager struct {
 	mu        sync.Mutex
 	installMu sync.Mutex
 	active    map[string]*activeWorker
+	live      map[string]Task
 	subs      map[string]map[chan Task]struct{}
 	closing   bool
 }
@@ -175,6 +176,7 @@ func NewManager(db *sql.DB, cfg ManagerConfig) *Manager {
 		ytdlpManaged: managed,
 		sem:          make(chan struct{}, cfg.MaxConcurrent),
 		active:       make(map[string]*activeWorker),
+		live:         make(map[string]Task),
 		subs:         make(map[string]map[chan Task]struct{}),
 	}
 
@@ -277,6 +279,11 @@ func (m *Manager) Unsubscribe(userID string, ch chan Task) {
 
 func (m *Manager) broadcast(task Task) {
 	m.mu.Lock()
+	if task.Status == StatusRunning || task.Status == StatusQueued {
+		m.live[task.ID] = task
+	} else {
+		delete(m.live, task.ID)
+	}
 	for ch := range m.subs[task.UserID] {
 		select {
 		case ch <- task:
@@ -284,6 +291,29 @@ func (m *Manager) broadcast(task Task) {
 		}
 	}
 	m.mu.Unlock()
+}
+
+func (m *Manager) overlayLive(t *Task) {
+	m.mu.Lock()
+	lv, ok := m.live[t.ID]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	t.Status = lv.Status
+	if lv.ResolvedEngine != "" {
+		t.ResolvedEngine = lv.ResolvedEngine
+	}
+	if lv.Filename != "" {
+		t.Filename = lv.Filename
+	}
+	t.DownloadedBytes = lv.DownloadedBytes
+	t.TotalBytes = lv.TotalBytes
+	t.SpeedBps = lv.SpeedBps
+	t.EtaSec = lv.EtaSec
+	t.Progress = lv.Progress
+	t.Resumable = lv.Resumable
+	t.UpdatedAt = lv.UpdatedAt
 }
 
 func (m *Manager) Enqueue(ctx context.Context, req EnqueueRequest) (*Task, error) {
@@ -439,6 +469,7 @@ func (m *Manager) List(ctx context.Context, userID string, includeAll bool) ([]T
 		if err != nil {
 			return nil, err
 		}
+		m.overlayLive(&t)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -463,6 +494,7 @@ func (m *Manager) Get(ctx context.Context, id string) (*Task, error) {
 		}
 		return nil, err
 	}
+	m.overlayLive(&t)
 	return &t, nil
 }
 

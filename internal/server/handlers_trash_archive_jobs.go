@@ -507,9 +507,10 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Content-Encoding", "identity")
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	ch := s.jobs.Subscribe(u.ID)
@@ -518,10 +519,11 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	dlCh := s.downloads.Subscribe(u.ID)
 	defer s.downloads.Unsubscribe(u.ID, dlCh)
 
-	_, _ = fmt.Fprintf(w, "event: connected\ndata: {\"ok\":true}\n\n")
+	// Send 2 KB comment padding to immediately flush buffering reverse proxies (Nginx/Cloudflare/OpenLiteSpeed).
+	_, _ = fmt.Fprintf(w, ": %s\nevent: connected\ndata: {\"ok\":true}\n\n", strings.Repeat(" ", 2048))
 	flusher.Flush()
 
-	ping := time.NewTicker(25 * time.Second)
+	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
 
 	for {

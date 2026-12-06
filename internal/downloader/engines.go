@@ -336,12 +336,13 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 
 	args := []string{
 		"--no-playlist",
+		"--progress",
 		"--newline",
 		"--no-warnings",
 		"--continue",
 		"--fragment-retries", "10",
 		"--concurrent-fragments", strconv.Itoa(m.cfg.ConcurrentFragments),
-		"--progress-template", "download:FILGER_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
+		"--progress-template", "download:FILGER_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
 		"-o", outTemplate,
 	}
 
@@ -409,7 +410,7 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 512*1024)
-	lastBroadcast := time.Now()
+	var lastBroadcast time.Time
 	lastPersist := time.Now()
 
 	for scanner.Scan() {
@@ -428,6 +429,11 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		}
 		spd := parseFloatInt64(parts[4])
 		eta := parseFloatInt64(parts[5])
+		var fragIdx, fragCount int64
+		if len(parts) >= 8 {
+			fragIdx = parseFloatInt64(parts[6])
+			fragCount = parseFloatInt64(parts[7])
+		}
 
 		if dl > 0 {
 			t.DownloadedBytes = dl
@@ -435,12 +441,14 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Tas
 		if tot > 0 {
 			t.TotalBytes = tot
 			t.Progress = min(99, int((t.DownloadedBytes*100)/tot))
+		} else if fragCount > 0 && fragIdx > 0 {
+			t.Progress = min(99, int((fragIdx*100)/fragCount))
 		}
 		t.SpeedBps = spd
 		t.EtaSec = eta
 
 		now := time.Now()
-		if now.Sub(lastBroadcast) >= 400*time.Millisecond {
+		if lastBroadcast.IsZero() || now.Sub(lastBroadcast) >= 400*time.Millisecond {
 			t.UpdatedAt = now.UTC().Format(time.RFC3339)
 			m.broadcast(*t)
 			lastBroadcast = now

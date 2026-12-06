@@ -65,6 +65,8 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
   const [downloadModalInitialUrl, setDownloadModalInitialUrl] = useState('');
   const [showAllDownloads, setShowAllDownloads] = useState(false);
   const prevDownloadStatusRef = useRef<Record<string, string>>({});
+  const lastSseDownloadAtRef = useRef<number>(0);
+  const downloadsHydratedRef = useRef<boolean>(false);
 
   const [dialog, setDialog] = useState<
     | null
@@ -116,20 +118,6 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     queryKey: ['shares'],
     queryFn: () => api.listShares(),
   });
-  const downloadsQuery = useQuery({
-    queryKey: ['downloads', showAllDownloads],
-    queryFn: () => api.downloadsList(showAllDownloads),
-  });
-
-  useEffect(() => {
-    if (downloadsQuery.data) {
-      setDownloads(downloadsQuery.data.downloads || [], downloadsQuery.data.status || null);
-      for (const d of downloadsQuery.data.downloads || []) {
-        prevDownloadStatusRef.current[d.id] = d.status;
-      }
-    }
-  }, [downloadsQuery.data, setDownloads]);
-
   const activeDownloadCount = useMemo(
     () => downloads.filter((d) => d.status === 'running' || d.status === 'queued').length,
     [downloads],
@@ -139,6 +127,47 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     qc.invalidateQueries({ queryKey: ['dir'] });
     qc.invalidateQueries({ queryKey: ['mounts'] });
   }, [qc]);
+
+  const downloadsQuery = useQuery({
+    queryKey: ['downloads', showAllDownloads],
+    queryFn: () => api.downloadsList(showAllDownloads),
+  });
+
+  // Automatic 1s fallback polling while downloads are active and SSE is silent/buffered by a VPS proxy
+  useEffect(() => {
+    if (activeDownloadCount === 0) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastSseDownloadAtRef.current >= 2000) {
+        qc.invalidateQueries({ queryKey: ['downloads'] });
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeDownloadCount, qc]);
+
+  useEffect(() => {
+    if (!downloadsQuery.data) return;
+    const list = downloadsQuery.data.downloads || [];
+    const wasHydrated = downloadsHydratedRef.current;
+    downloadsHydratedRef.current = true;
+
+    let anyCompleted = false;
+    for (const d of list) {
+      const prev = prevDownloadStatusRef.current[d.id];
+      prevDownloadStatusRef.current[d.id] = d.status;
+      if (wasHydrated && prev && prev !== d.status) {
+        if (d.status === 'done') {
+          pushToast('Download completed', 'success', d.filename || d.resultPath || d.url);
+          anyCompleted = true;
+        } else if (d.status === 'failed') {
+          pushToast('Download failed', 'error', d.error || d.filename || d.url);
+        }
+      }
+    }
+    setDownloads(list, downloadsQuery.data.status || null);
+    if (anyCompleted) {
+      refreshDir();
+    }
+  }, [downloadsQuery.data, setDownloads, pushToast, refreshDir]);
 
   // SSE subscription for real-time archive/background job & remote download progress
   useEffect(() => {
@@ -160,6 +189,7 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
     });
     es.addEventListener('download', (ev) => {
       try {
+        lastSseDownloadAtRef.current = Date.now();
         const task = JSON.parse((ev as MessageEvent).data) as DownloadTask;
         const prev = prevDownloadStatusRef.current[task.id];
         prevDownloadStatusRef.current[task.id] = task.status;
