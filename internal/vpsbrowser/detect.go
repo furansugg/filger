@@ -48,25 +48,44 @@ func DetectBrowser(configuredPath string) (binPath string, friendlyName string) 
 			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 		}
 	default:
-		// Linux / BSD VPS
-		pathNames = []string{
-			"chromium",
-			"chromium-browser",
-			"google-chrome",
+		// Linux / BSD VPS: prefer native ELF binaries over Ubuntu Snap shims
+		// (Snap Chromium often fails under systemd NoNewPrivileges=true / ProtectSystem=strict).
+		nativeCandidates := []string{
 			"google-chrome-stable",
+			"google-chrome",
+			"chromium",
 			"brave-browser",
 			"microsoft-edge",
-		}
-		absPaths = []string{
-			"/usr/bin/chromium",
-			"/usr/bin/chromium-browser",
-			"/usr/bin/google-chrome",
 			"/usr/bin/google-chrome-stable",
-			"/snap/bin/chromium",
+			"/usr/bin/google-chrome",
+			"/usr/bin/chromium",
 			"/usr/bin/brave-browser",
 			"/usr/bin/microsoft-edge",
 			"/usr/local/bin/chromium",
 		}
+		var snapFallback string
+		for _, cand := range nativeCandidates {
+			p := resolveExecutable(cand)
+			if p == "" {
+				continue
+			}
+			if isSnapWrapper(p) {
+				if snapFallback == "" {
+					snapFallback = p
+				}
+				continue
+			}
+			return p, browserDisplayName(p)
+		}
+		for _, cand := range []string{"chromium-browser", "/usr/bin/chromium-browser", "/snap/bin/chromium"} {
+			if p := resolveExecutable(cand); p != "" {
+				return p, browserDisplayName(p)
+			}
+		}
+		if snapFallback != "" {
+			return snapFallback, browserDisplayName(snapFallback)
+		}
+		return "", ""
 	}
 
 	for _, name := range pathNames {
@@ -80,6 +99,38 @@ func DetectBrowser(configuredPath string) (binPath string, friendlyName string) 
 		}
 	}
 	return "", ""
+}
+
+func resolveExecutable(nameOrPath string) string {
+	if strings.ContainsRune(nameOrPath, os.PathSeparator) || strings.HasPrefix(nameOrPath, "/") {
+		if st, err := os.Stat(nameOrPath); err == nil && !st.IsDir() {
+			return nameOrPath
+		}
+		return ""
+	}
+	if found, err := exec.LookPath(nameOrPath); err == nil {
+		return found
+	}
+	return ""
+}
+
+func isSnapWrapper(binPath string) bool {
+	if strings.Contains(binPath, "/snap/") {
+		return true
+	}
+	if target, err := filepath.EvalSymlinks(binPath); err == nil && strings.Contains(target, "/snap/") {
+		return true
+	}
+	// Ubuntu's /usr/bin/chromium-browser is a small shell script invoking `snap run chromium`.
+	f, err := os.Open(binPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 512)
+	n, _ := f.Read(buf)
+	head := string(buf[:n])
+	return strings.HasPrefix(head, "#!") && strings.Contains(head, "snap")
 }
 
 func browserDisplayName(binPath string) string {

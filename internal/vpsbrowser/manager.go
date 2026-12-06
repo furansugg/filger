@@ -1,17 +1,20 @@
 package vpsbrowser
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -479,6 +482,8 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		"--disable-sync",
 		"--disable-translate",
 		"--disable-default-apps",
+		"--disable-crash-reporter",
+		"--disable-breakpad",
 		"--metrics-recording-only",
 		"--no-first-run",
 		"--no-default-browser-check",
@@ -490,25 +495,105 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		"--user-data-dir=" + profileDir,
 		"about:blank",
 	}
-	if isRunningAsRoot() {
-		args = append([]string{"--no-sandbox", "--disable-setuid-sandbox"}, args...)
+	// On Linux VPSes (systemd NoNewPrivileges=true, Docker, LXC, Ubuntu 24.04 AppArmor userns, or root),
+	// Chromium's internal sandbox fails unless --no-sandbox is passed.
+	if runtime.GOOS == "linux" || isRunningAsRoot() {
+		args = append([]string{"--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu-sandbox"}, args...)
 	}
 
 	cmd := exec.Command(binPath, args...)
+	// Provide writable HOME/XDG directories inside profileDir on Unix so systemd ProtectSystem=strict
+	// or read-only user home folders never crash Chromium (.pki / .config / .cache).
+	snapBin := isSnapWrapper(binPath)
+	if runtime.GOOS != "windows" && !snapBin {
+		homeDir := filepath.Join(profileDir, "home")
+		cfgDir := filepath.Join(profileDir, "xdg-config")
+		cacheDir := filepath.Join(profileDir, "xdg-cache")
+		_ = os.MkdirAll(homeDir, 0o750)
+		_ = os.MkdirAll(cfgDir, 0o750)
+		_ = os.MkdirAll(cacheDir, 0o750)
+		cmd.Env = overrideEnv(os.Environ(), map[string]string{
+			"HOME":            homeDir,
+			"XDG_CONFIG_HOME": cfgDir,
+			"XDG_CACHE_HOME":  cacheDir,
+		})
+	}
+
+	// Capture stdout/stderr so we can instantly detect `DevTools listening on ws://...`
+	// or return the exact Chromium crash reason instead of blindly waiting for timeout.
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+
 	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
 		_ = os.RemoveAll(profileDir)
 		return nil, fmt.Errorf("launch browser %s: %w", filepath.Base(binPath), err)
 	}
+
+	var logMu sync.Mutex
+	var logLines []string
+	wsFoundCh := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 8*1024), 128*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			if idx := strings.Index(line, "DevTools listening on "); idx >= 0 {
+				cand := strings.TrimSpace(line[idx+len("DevTools listening on "):])
+				if strings.HasPrefix(cand, "ws://") {
+					select {
+					case wsFoundCh <- cand:
+					default:
+					}
+				}
+			}
+			logMu.Lock()
+			if len(logLines) >= 24 {
+				logLines = logLines[1:]
+			}
+			logLines = append(logLines, line)
+			logMu.Unlock()
+		}
+	}()
+
+	getRecentLogs := func() string {
+		logMu.Lock()
+		defer logMu.Unlock()
+		if len(logLines) == 0 {
+			return ""
+		}
+		joined := strings.Join(logLines, " | ")
+		if len(joined) > 420 {
+			joined = joined[len(joined)-420:]
+		}
+		return joined
+	}
+
+	exitCh := make(chan error, 1)
+	go func() {
+		werr := cmd.Wait()
+		_ = pw.Close()
+		_ = pr.Close()
+		exitCh <- werr
+	}()
 
 	cleanupOnFail := func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		_, _ = cmd.Process.Wait()
+		select {
+		case <-exitCh:
+		case <-time.After(2 * time.Second):
+		}
 		_ = os.RemoveAll(profileDir)
 	}
 
-	wsURL, err := waitForBrowserWS(ctx, port, 15*time.Second)
+	wsURL, err := waitForBrowserWS(ctx, port, 22*time.Second, wsFoundCh, exitCh, getRecentLogs, binPath, snapBin)
 	if err != nil {
 		cleanupOnFail()
 		return nil, err
@@ -539,7 +624,7 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 
 	// Monitor browser process exit so session state stays accurate.
 	go func() {
-		_ = cmd.Wait()
+		<-exitCh
 		sess.markClosed()
 	}()
 
@@ -551,15 +636,68 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	return sess, nil
 }
 
-func waitForBrowserWS(ctx context.Context, port int, timeout time.Duration) (string, error) {
+func overrideEnv(base []string, overrides map[string]string) []string {
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok {
+			if _, replaced := overrides[k]; replaced {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	for k, v := range overrides {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func waitForBrowserWS(
+	ctx context.Context,
+	port int,
+	timeout time.Duration,
+	wsFoundCh <-chan string,
+	exitCh <-chan error,
+	getLogs func() string,
+	binPath string,
+	snapBin bool,
+) (string, error) {
 	deadline := time.Now().Add(timeout)
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/json/version", port)
 	client := &http.Client{Timeout: 2 * time.Second}
 
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+	formatErr := func(prefix string) error {
+		logs := strings.TrimSpace(getLogs())
+		hint := ""
+		low := strings.ToLower(logs)
+		if snapBin || strings.Contains(low, "snap") || strings.Contains(low, "apparmor") || strings.Contains(low, "no usable sandbox") {
+			hint = " — Hint: Ubuntu's snap Chromium is blocked inside systemd/headless VPS environments. Install native Google Chrome (.deb) instead: wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt install -y ./google-chrome-stable_current_amd64.deb"
 		}
+		if logs != "" {
+			return fmt.Errorf("%s (%s): %s%s", prefix, filepath.Base(binPath), logs, hint)
+		}
+		return fmt.Errorf("%s (%s)%s", prefix, filepath.Base(binPath), hint)
+	}
+
+	for time.Now().Before(deadline) {
+		select {
+		case ws := <-wsFoundCh:
+			if ws != "" {
+				return ws, nil
+			}
+		case exitErr := <-exitCh:
+			// Give stderr scanner a moment to flush remaining lines.
+			time.Sleep(120 * time.Millisecond)
+			if exitErr != nil {
+				return "", formatErr(fmt.Sprintf("browser exited early (%v)", exitErr))
+			}
+			return "", formatErr("browser exited before opening CDP endpoint")
+		case <-ctx.Done():
+			return "", ctx.Err()
+		default:
+		}
+
 		resp, err := client.Get(endpoint)
 		if err == nil {
 			var info struct {
@@ -571,13 +709,24 @@ func waitForBrowserWS(ctx context.Context, port int, timeout time.Duration) (str
 				return info.WebSocketDebuggerURL, nil
 			}
 		}
+
 		select {
+		case ws := <-wsFoundCh:
+			if ws != "" {
+				return ws, nil
+			}
+		case exitErr := <-exitCh:
+			time.Sleep(120 * time.Millisecond)
+			if exitErr != nil {
+				return "", formatErr(fmt.Sprintf("browser exited early (%v)", exitErr))
+			}
+			return "", formatErr("browser exited before opening CDP endpoint")
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	return "", errors.New("timed out waiting for headless Chromium CDP endpoint to start")
+	return "", formatErr("timed out waiting for headless Chromium CDP endpoint to start")
 }
 
 func (s *browserSession) initializeTargets(ctx context.Context, startURL string) error {
