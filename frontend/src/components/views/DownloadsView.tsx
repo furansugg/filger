@@ -73,12 +73,13 @@ export function DownloadsView({
   onRefresh,
 }: DownloadsViewProps) {
   const pushToast = useToastStore((s) => s.push);
-  const { upsertDownload, removeDownload } = useExplorerStore();
+  const { upsertDownload, removeDownload, setDownloads } = useExplorerStore();
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [quickUrl, setQuickUrl] = useState('');
   const [quickSubmitting, setQuickSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [installingYtdlp, setInstallingYtdlp] = useState(false);
   const [showInstallTip, setShowInstallTip] = useState(false);
   const [copiedTip, setCopiedTip] = useState(false);
 
@@ -172,6 +173,25 @@ export function DownloadsView({
     }
   };
 
+  const handleInstallYtdlp = async () => {
+    setInstallingYtdlp(true);
+    try {
+      const res = await api.downloadsInstallYtdlp();
+      setDownloads(downloads, res.status);
+      setShowInstallTip(false);
+      pushToast(
+        'yt-dlp installed & activated',
+        'success',
+        `yt-dlp ${res.status.ytdlpVersion || 'ready'} (${res.status.concurrentFragments}× parallel DASH/HLS)`,
+      );
+      onRefresh();
+    } catch (err) {
+      pushToast('yt-dlp installation failed', 'error', err instanceof Error ? err.message : '');
+    } finally {
+      setInstallingYtdlp(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-[var(--bg-main)] overflow-hidden">
       {/* Header */}
@@ -245,17 +265,46 @@ export function DownloadsView({
             {status.ytdlpReady ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                yt-dlp {status.ytdlpVersion || 'Ready'}
+                yt-dlp {status.ytdlpVersion || 'Ready'} • {status.concurrentFragments}× DASH/HLS
+                {user.role === 'admin' && (
+                  <button
+                    type="button"
+                    disabled={installingYtdlp}
+                    onClick={handleInstallYtdlp}
+                    title="Update managed yt-dlp binary to latest official release"
+                    className="ml-1 pl-1.5 border-l border-emerald-500/30 text-[10px] text-emerald-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-2.5 h-2.5 ${installingYtdlp ? 'animate-spin' : ''}`} />
+                    {installingYtdlp ? 'Updating...' : 'Update'}
+                  </button>
+                )}
               </span>
             ) : (
-              <button
-                type="button"
-                onClick={() => setShowInstallTip((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-shell)] border border-[var(--border-strong)] hover:border-blue-500/50 text-[var(--text-secondary)] font-semibold"
-              >
-                <Terminal className="w-3 h-3 text-sky-400" />
-                yt-dlp Optional (Install Tip)
-              </button>
+              <>
+                {user.role === 'admin' && (
+                  <button
+                    type="button"
+                    disabled={installingYtdlp}
+                    onClick={handleInstallYtdlp}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-semibold shadow-xs disabled:opacity-60"
+                  >
+                    {installingYtdlp ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <DownloadCloud className="w-3 h-3" />
+                    )}
+                    {installingYtdlp ? 'Installing yt-dlp...' : 'Install yt-dlp (1-Click)'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowInstallTip((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-shell)] border border-[var(--border-strong)] hover:border-blue-500/50 text-[var(--text-secondary)] font-semibold"
+                >
+                  <Terminal className="w-3 h-3 text-sky-400" />
+                  yt-dlp CLI Tip
+                </button>
+              </>
             )}
             <span className="text-[var(--text-muted)] font-mono-code ml-auto hidden md:inline">
               Max {status.maxConcurrent} concurrent •{' '}

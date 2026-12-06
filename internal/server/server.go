@@ -101,6 +101,7 @@ func New(cfg *config.Config, database *db.DB, webFS fs.FS) *Server {
 	s.downloads = downloader.NewManager(database.DB, downloader.ManagerConfig{
 		Enabled:             cfg.Downloader.Enabled,
 		StagingDir:          filepath.Join(cfg.Storage.DataDir, "downloads"),
+		ManagedBinDir:       filepath.Join(cfg.Storage.DataDir, "bin"),
 		FFmpegPath:          cfg.Media.FFmpegPath,
 		FFprobePath:         cfg.Media.FFprobePath,
 		YtdlpPath:           cfg.Downloader.YtdlpPath,
@@ -281,6 +282,7 @@ func (s *Server) buildRouter() chi.Router {
 		r.Route("/api/v1/downloads", func(r chi.Router) {
 			r.Get("/status", s.handleDownloadsStatus)
 			r.Post("/probe", s.handleDownloadsProbe)
+			r.Post("/install-ytdlp", s.handleDownloadsInstallYtdlp)
 			r.Get("/", s.handleDownloadsList)
 			r.Post("/", s.handleDownloadsCreate)
 			r.Delete("/", s.handleDownloadsClear)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -105,7 +106,7 @@ func Default() *Config {
 			MaxConcurrent:       3,
 			MaxFileSizeMB:       10240, // 10 GB default cap
 			AllowPrivateIPs:     false,
-			ConcurrentFragments: 4,
+			ConcurrentFragments: 8,
 		},
 		Logging: LoggingConfig{
 			Level: "info",
@@ -186,6 +187,11 @@ func applyEnvOverrides(cfg *Config) {
 			cfg.Downloader.AllowPrivateIPs = b
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_DOWNLOAD_CONCURRENT_FRAGMENTS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 16 {
+			cfg.Downloader.ConcurrentFragments = n
+		}
+	}
 }
 
 func (c *Config) Normalize() {
@@ -251,18 +257,33 @@ func (c *Config) Normalize() {
 		c.Downloader.MaxConcurrent = 3
 	}
 	if c.Downloader.ConcurrentFragments <= 0 {
-		c.Downloader.ConcurrentFragments = 4
+		c.Downloader.ConcurrentFragments = 8
+	} else if c.Downloader.ConcurrentFragments > 16 {
+		c.Downloader.ConcurrentFragments = 16
 	}
 	if c.Downloader.YtdlpPath == "" {
-		if p, err := exec.LookPath("yt-dlp"); err == nil {
+		managed := ManagedYtdlpPath(c.Storage.DataDir)
+		if st, err := os.Stat(managed); err == nil && !st.IsDir() && st.Size() > 0 {
+			c.Downloader.YtdlpPath = managed
+		} else if p, err := exec.LookPath("yt-dlp"); err == nil {
 			c.Downloader.YtdlpPath = p
 		}
 	}
 }
 
+// ManagedYtdlpPath returns the canonical path for Filger's self-managed yt-dlp binary inside data_dir/bin.
+func ManagedYtdlpPath(dataDir string) string {
+	name := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		name = "yt-dlp.exe"
+	}
+	return filepath.Join(dataDir, "bin", name)
+}
+
 func (c *Config) EnsureDirs() error {
 	dirs := []string{
 		c.Storage.DataDir,
+		filepath.Join(c.Storage.DataDir, "bin"),
 		filepath.Join(c.Storage.DataDir, "uploads"),
 		filepath.Join(c.Storage.DataDir, "downloads"),
 		filepath.Join(c.Storage.DataDir, "trash"),

@@ -239,6 +239,7 @@ export interface DownloadStatusInfo {
   ffmpegVersion?: string;
   ytdlpReady: boolean;
   ytdlpVersion?: string;
+  ytdlpManaged?: boolean;
   maxConcurrent: number;
   maxFileSizeMb: number;
   allowPrivateIps: boolean;

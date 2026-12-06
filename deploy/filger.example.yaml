@@ -42,11 +42,11 @@ media:
 
 downloader:
   enabled: true                  # Remote server-side downloader (Direct HTTP, DASH/HLS & yt-dlp)
-  ytdlp_path: ""                 # Empty = auto-detect yt-dlp from PATH (optional for YouTube/TikTok/IG/DASH)
+  ytdlp_path: ""                 # Empty = auto-detect data_dir/bin/yt-dlp or PATH (can be installed 1-click from UI)
   max_concurrent: 3              # Max simultaneous background downloads
   max_file_size_mb: 10240        # 10 GB safety limit per file (0 = unlimited)
   allow_private_ips: false       # Keep false on internet VPS to block SSRF (127.0.0.1 / 10.x / 169.254.x)
-  concurrent_fragments: 4        # Parallel fragment threads for yt-dlp DASH/HLS downloads
+  concurrent_fragments: 8        # Parallel fragment threads for yt-dlp DASH/HLS downloads (1-16)
 
 logging:
   level: "info"

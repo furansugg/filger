@@ -31,6 +31,7 @@ export function AdminPage() {
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [netInfo, setNetInfo] = useState<NetworkInfo | null>(null);
   const [copiedCmd, setCopiedCmd] = useState('');
+  const [installingYtdlp, setInstallingYtdlp] = useState(false);
 
   // Mount create form
   const [mId, setMId] = useState('');
@@ -270,14 +271,39 @@ export function AdminPage() {
                   </span>
                 </div>
                 {netInfo.downloader && (
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[var(--text-secondary)]">Remote Downloader Engines</span>
-                    <span className="font-mono-code text-sky-400">
-                      HTTP • {netInfo.downloader.ffmpegReady ? 'DASH/HLS ✓' : 'DASH/HLS ✕'} •{' '}
-                      {netInfo.downloader.ytdlpReady
-                        ? `yt-dlp ${netInfo.downloader.ytdlpVersion || '✓'}`
-                        : 'yt-dlp optional'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-code text-sky-400">
+                        HTTP • {netInfo.downloader.ffmpegReady ? 'DASH/HLS ✓' : 'DASH/HLS ✕'} •{' '}
+                        {netInfo.downloader.ytdlpReady
+                          ? `yt-dlp ${netInfo.downloader.ytdlpVersion || '✓'} (${netInfo.downloader.concurrentFragments}×)`
+                          : 'yt-dlp missing'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={installingYtdlp}
+                        onClick={async () => {
+                          setInstallingYtdlp(true);
+                          try {
+                            const res = await api.downloadsInstallYtdlp();
+                            setNetInfo((prev) => (prev ? { ...prev, downloader: res.status } : prev));
+                            pushToast('yt-dlp ready', 'success', `yt-dlp ${res.status.ytdlpVersion || 'installed'}`);
+                          } catch (err) {
+                            pushToast('yt-dlp install failed', 'error', err instanceof Error ? err.message : '');
+                          } finally {
+                            setInstallingYtdlp(false);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold disabled:opacity-50"
+                      >
+                        {installingYtdlp
+                          ? 'Installing...'
+                          : netInfo.downloader.ytdlpReady
+                            ? 'Update yt-dlp'
+                            : 'Install yt-dlp'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

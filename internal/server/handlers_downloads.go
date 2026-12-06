@@ -40,6 +40,38 @@ func (s *Server) handleDownloadsStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleDownloadsInstallYtdlp(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	if u.Role != "admin" {
+		writeError(w, http.StatusForbidden, "administrator privileges required to install yt-dlp")
+		return
+	}
+	st, err := s.downloads.InstallOrUpdateYtdlp(r.Context())
+	if err != nil {
+		s.audit.Log(r.Context(), audit.Entry{
+			UserID:    u.ID,
+			Username:  u.Username,
+			IPAddress: s.clientIP(r),
+			Action:    "downloader_install_ytdlp",
+			Status:    "error",
+			Details:   err.Error(),
+		})
+		writeError(w, mapDownloadError(err), err.Error())
+		return
+	}
+	s.audit.Log(r.Context(), audit.Entry{
+		UserID:    u.ID,
+		Username:  u.Username,
+		IPAddress: s.clientIP(r),
+		Action:    "downloader_install_ytdlp",
+		Status:    "ok",
+		Details:   "yt-dlp " + st.YtdlpVersion,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": st,
+	})
+}
+
 func (s *Server) handleDownloadsProbe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		URL     string            `json:"url"`

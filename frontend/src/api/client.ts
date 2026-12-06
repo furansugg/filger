@@ -292,6 +292,8 @@ export const api = {
 
   // Remote Downloader
   downloadsStatus: () => apiFetch<{ status: DownloadStatusInfo }>('/api/v1/downloads/status'),
+  downloadsInstallYtdlp: () =>
+    apiFetch<{ status: DownloadStatusInfo }>('/api/v1/downloads/install-ytdlp', { method: 'POST' }),
   downloadsProbe: (url: string, headers?: Record<string, string>) =>
     apiFetch<{ probe: DownloadProbeResult }>('/api/v1/downloads/probe', {
       method: 'POST',

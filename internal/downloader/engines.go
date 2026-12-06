@@ -28,13 +28,14 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 	}
 
 	kind := ClassifyURL(t.URL)
+	ytdlpPath, _, _ := m.getYtdlp()
 	chosen := t.Engine
 	if chosen == "" || chosen == "auto" {
 		switch kind {
 		case "media":
 			chosen = "ytdlp"
 		case "dash", "hls":
-			if m.cfg.YtdlpPath != "" {
+			if ytdlpPath != "" {
 				chosen = "ytdlp"
 			} else {
 				chosen = "ffmpeg"
@@ -43,7 +44,7 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 			chosen = "http"
 		}
 	} else if chosen == "stream" {
-		if m.cfg.YtdlpPath != "" {
+		if ytdlpPath != "" {
 			chosen = "ytdlp"
 		} else {
 			chosen = "ffmpeg"
@@ -58,11 +59,12 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 		err := m.runHTTPDownload(ctx, t, mountRoot, followSymlinks)
 		if errors.Is(err, errSwitchToStream) && t.Engine == "auto" {
 			// Server dynamically returned DASH/HLS manifest or HTML media page.
-			if m.cfg.YtdlpPath != "" {
+			ytNow, _, _ := m.getYtdlp()
+			if ytNow != "" {
 				t.ResolvedEngine = "ytdlp"
 				m.persistProgress(*t)
 				m.broadcast(*t)
-				return m.runYtdlpDownload(ctx, t, mountRoot, followSymlinks)
+				return m.runYtdlpDownload(ctx, ytNow, t, mountRoot, followSymlinks)
 			}
 			t.ResolvedEngine = "ffmpeg"
 			m.persistProgress(*t)
@@ -71,19 +73,19 @@ func (m *Manager) executeTask(ctx context.Context, t *Task, mountRoot string, fo
 		}
 		return err
 	case "ytdlp":
-		if m.cfg.YtdlpPath == "" {
+		if ytdlpPath == "" {
 			if (kind == "dash" || kind == "hls") && m.cfg.FFmpegPath != "" {
 				t.ResolvedEngine = "ffmpeg"
 				m.persistProgress(*t)
 				m.broadcast(*t)
 				return m.runFFmpegStreamDownload(ctx, t, mountRoot, followSymlinks)
 			}
-			return fmt.Errorf("%w: yt-dlp is not installed on the server (install yt-dlp to download media sites)", ErrEngineMissing)
+			return fmt.Errorf("%w: yt-dlp is not installed on the server (install yt-dlp in Downloads page or via CLI)", ErrEngineMissing)
 		}
 		t.ResolvedEngine = "ytdlp"
 		m.persistProgress(*t)
 		m.broadcast(*t)
-		return m.runYtdlpDownload(ctx, t, mountRoot, followSymlinks)
+		return m.runYtdlpDownload(ctx, ytdlpPath, t, mountRoot, followSymlinks)
 	case "ffmpeg":
 		if m.cfg.FFmpegPath == "" {
 			return fmt.Errorf("%w: FFmpeg is not installed on the server (required for DASH/HLS stream downloads)", ErrEngineMissing)
@@ -163,7 +165,8 @@ func (m *Manager) runHTTPDownload(ctx context.Context, t *Task, mountRoot string
 	if t.Engine == "auto" && (ct == "application/dash+xml" || ct == "application/vnd.apple.mpegurl" || ct == "application/x-mpegurl") {
 		return errSwitchToStream
 	}
-	if t.Engine == "auto" && ct == "text/html" && m.cfg.YtdlpPath != "" {
+	ytNow, _, _ := m.getYtdlp()
+	if t.Engine == "auto" && ct == "text/html" && ytNow != "" {
 		return errSwitchToStream
 	}
 
@@ -301,7 +304,7 @@ func (m *Manager) runHTTPDownload(ctx context.Context, t *Task, mountRoot string
 	return nil
 }
 
-func (m *Manager) runYtdlpDownload(ctx context.Context, t *Task, mountRoot string, followSymlinks bool) error {
+func (m *Manager) runYtdlpDownload(ctx context.Context, ytdlpPath string, t *Task, mountRoot string, followSymlinks bool) error {
 	stageDir := m.stagingTaskDir(t.ID)
 	if err := os.MkdirAll(stageDir, 0o750); err != nil {
 		return err
@@ -321,6 +324,7 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, t *Task, mountRoot strin
 		"--newline",
 		"--no-warnings",
 		"--continue",
+		"--fragment-retries", "10",
 		"--concurrent-fragments", strconv.Itoa(m.cfg.ConcurrentFragments),
 		"--progress-template", "download:FILGER_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
 		"-o", outTemplate,
@@ -364,7 +368,7 @@ func (m *Manager) runYtdlpDownload(ctx context.Context, t *Task, mountRoot strin
 	}
 	args = append(args, t.URL)
 
-	cmd := exec.CommandContext(ctx, m.cfg.YtdlpPath, args...)
+	cmd := exec.CommandContext(ctx, ytdlpPath, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

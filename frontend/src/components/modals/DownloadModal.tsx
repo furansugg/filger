@@ -335,7 +335,7 @@ export function DownloadModal({
                       : 'bg-[var(--bg-shell)] text-[var(--text-muted)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  yt-dlp {downloadStatus.ytdlpReady ? '✓' : 'off'}
+                  yt-dlp {downloadStatus.ytdlpReady ? `${downloadStatus.concurrentFragments}× ✓` : 'off'}
                 </span>
               </div>
             )}

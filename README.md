@@ -54,8 +54,8 @@ Built from the ground up for **safe exposure over the public internet**, Filger 
 - **Recycle Bin (Soft Delete & Restore)**: Move items to an isolated Recycle Bin with original path metadata, one-click restore, individual purge, or empty-trash actions.
 - **Server-Side Remote Downloader (Direct HTTP, DASH/HLS & Media Sites)**: Download remote files and adaptive media streams directly on the server into your sandboxed Filger folders—no need to download to your device and re-upload:
   - **Direct HTTP/HTTPS (Pure-Go)**: Zero dependencies, supports **Pause/Resume (`HTTP Range 206`)**, custom HTTP headers (`Referer`, `Cookie`, `User-Agent`, `Authorization`), auto-filename detection, conflict auto-rename, and batch queueing (up to 25 URLs).
-  - **DASH (`.mpd`) & HLS (`.m3u8`) Streams**: Automatically downloads and merges video + audio into browser-ready `.mp4` (`-movflags +faststart`, zero video re-encode CPU with FFmpeg `-c copy`, or 4× multi-fragment via `yt-dlp -N 4` when installed).
-  - **Media Sites (`yt-dlp` optional)**: Auto-detects `yt-dlp` on the host for YouTube, TikTok, Instagram, X, Vimeo, and more with interactive **URL Inspect & Quality Picker** (`Best`, `1080p`, `720p`, `480p`, `360p`, `Audio MP3/M4A`).
+  - **DASH (`.mpd`) & HLS (`.m3u8`) Streams**: Automatically downloads and merges video + audio into browser-ready `.mp4` (`-movflags +faststart`, zero video re-encode CPU with FFmpeg `-c copy`, or 8× parallel fragment downloads via `yt-dlp -N 8` when installed).
+  - **Media Sites (`yt-dlp` 1-Click Managed Installer)**: Auto-detects `yt-dlp` from `data/bin` or `PATH`, or lets admins install/update the official standalone zero-Python `yt-dlp` binary directly from the UI with automatic **SHA-256 verification** (`SHA2-256SUMS`) and hot-reload (no restart required) for YouTube, TikTok, Instagram, X, Vimeo, and more with interactive **URL Inspect & Quality Picker** (`Best`, `1080p`, `720p`, `480p`, `360p`, `Audio MP3/M4A`).
   - **Dedicated Downloads View & Live SSE Progress**: Manage queue/history from the Sidebar **Downloads** page or trigger **Download URL** directly from the Explorer Toolbar pre-targeted to your open folder, with live speed/ETA in the floating **Transfers & Jobs Drawer** and 1-click **Open in Explorer**.
 - **Live Background Jobs**: Track long-running compress/extract and remote download operations in real time via Server-Sent Events (`/api/v1/events`).
 
@@ -366,8 +366,9 @@ Configuration values are loaded in priority order: **CLI Flags > Environment Var
 | `FILGER_HWACCEL` | `auto` | Encoder selection: `auto`, `nvenc`, `qsv`, `amf`, `vaapi`, `videotoolbox`, or `none` |
 | `FILGER_FFMPEG_PATH` | `/usr/bin/ffmpeg` | Explicit path to `ffmpeg` binary |
 | `FILGER_FFPROBE_PATH` | `/usr/bin/ffprobe` | Explicit path to `ffprobe` binary |
-| `FILGER_YTDLP_PATH` | `/usr/bin/yt-dlp` | Explicit path to `yt-dlp` binary (auto-detected from `PATH` if empty) |
+| `FILGER_YTDLP_PATH` | `/usr/bin/yt-dlp` | Explicit path to `yt-dlp` binary (auto-detects `<dataDir>/bin/yt-dlp` or `PATH` if empty) |
 | `FILGER_DOWNLOAD_MAX_CONCURRENT` | `3` | Maximum concurrent server-side remote download workers |
+| `FILGER_DOWNLOAD_CONCURRENT_FRAGMENTS` | `8` | Parallel fragment threads (`1–16`) for `yt-dlp` DASH/HLS downloads |
 | `FILGER_DOWNLOAD_ALLOW_PRIVATE_IPS` | `false` | Allow downloading from private/LAN IPs (keep `false` on internet VPS) |
 
 <details>
@@ -412,11 +413,11 @@ media:
 
 downloader:
   enabled: true
-  ytdlp_path: ""                 # Empty = auto-detect yt-dlp from PATH
+  ytdlp_path: ""                 # Empty = auto-detect data_dir/bin/yt-dlp or PATH
   max_concurrent: 3
   max_file_size_mb: 10240        # 10 GB max per file (0 = unlimited)
   allow_private_ips: false       # Strict SSRF guard (keep false on VPS)
-  concurrent_fragments: 4        # Parallel fragments for yt-dlp DASH/HLS
+  concurrent_fragments: 8        # Parallel fragments (1-16) for yt-dlp DASH/HLS
 
 logging:
   level: "info"
@@ -470,7 +471,7 @@ Filger exposes a clean JSON + streaming REST API under `/api/v1`. All mutating a
 | **Adaptive Video** | `GET /api/v1/media/video/info` · `GET /api/v1/media/video/trickplay` · `GET /api/v1/media/video/trickplay/{key}/sprite.jpg` · `GET /api/v1/media/video/subtitles` · `GET /api/v1/media/video/hls/{quality}/index.m3u8` · `GET /api/v1/media/video/hls/{quality}/{seg}` · `POST /api/v1/media/video/stop` |
 | **Archives & Trash** | `POST /api/v1/archive/list` · `POST /api/v1/archive/entry` · `POST /api/v1/archive/compress` · `POST /api/v1/archive/extract` · `GET/DELETE /api/v1/trash/` · `POST /api/v1/trash/{move,restore}` · `DELETE /api/v1/trash/{id}` |
 | **Shares & Jobs** | `GET/POST /api/v1/shares/` · `DELETE /api/v1/shares/{id}` · `GET /api/v1/jobs` · `GET /api/v1/events` *(SSE)* |
-| **Remote Downloader** | `GET /api/v1/downloads/status` · `POST /api/v1/downloads/probe` · `GET/POST/DELETE /api/v1/downloads/` · `POST /api/v1/downloads/{id}/{pause,resume,cancel,retry}` · `DELETE /api/v1/downloads/{id}` |
+| **Remote Downloader** | `GET /api/v1/downloads/status` · `POST /api/v1/downloads/probe` · `POST /api/v1/downloads/install-ytdlp` *(Admin)* · `GET/POST/DELETE /api/v1/downloads/` · `POST /api/v1/downloads/{id}/{pause,resume,cancel,retry}` · `DELETE /api/v1/downloads/{id}` |
 | **Public Shares** | `GET /api/v1/public/shares/{token}/` · `POST .../unlock` · `GET .../{list,raw,thumb,zip}` · `GET .../video/{info,trickplay,subtitles,hls/...}` |
 | **Admin Console** | `GET/POST/PUT/DELETE /api/v1/admin/mounts` · `.../users` · `.../permissions` · `GET /api/v1/admin/audit-logs` · `GET /api/v1/admin/network-info` |
 

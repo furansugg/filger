@@ -102,26 +102,28 @@ func (m *Manager) ProbeURL(ctx context.Context, rawURL string, rawHeaders map[st
 	headers := SanitizeHeaders(rawHeaders)
 	kind := ClassifyURL(u.String())
 
+	ytdlpPath, _, _ := m.getYtdlp()
+
 	// Media sites -> yt-dlp
 	if kind == "media" {
-		if m.cfg.YtdlpPath == "" {
+		if ytdlpPath == "" {
 			return &ProbeResult{
 				URL:         u.String(),
 				Kind:        "media",
 				Engine:      "ytdlp",
 				EngineReady: false,
-				EngineHint:  "Install yt-dlp on the server to download from YouTube, TikTok, Instagram, X, and other media sites.",
+				EngineHint:  "Install yt-dlp (1-click in Downloads page) to download from YouTube, TikTok, Instagram, X, and speed up DASH/HLS.",
 				Filename:    "video.mp4",
 				Qualities:   defaultStreamQualities(0),
 			}, nil
 		}
-		return m.probeWithYtdlp(ctx, u.String(), kind, headers)
+		return m.probeWithYtdlp(ctx, ytdlpPath, u.String(), kind, headers)
 	}
 
 	// Explicit DASH (.mpd) or HLS (.m3u8) manifest
 	if kind == "dash" || kind == "hls" {
-		if m.cfg.YtdlpPath != "" {
-			if res, err := m.probeWithYtdlp(ctx, u.String(), kind, headers); err == nil {
+		if ytdlpPath != "" {
+			if res, err := m.probeWithYtdlp(ctx, ytdlpPath, u.String(), kind, headers); err == nil {
 				return res, nil
 			}
 		}
@@ -169,18 +171,20 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
 	finalURL := resp.Request.URL.String()
 
+	ytdlpPath, _, _ := m.getYtdlp()
+
 	// Detect DASH or HLS dynamically by Content-Type even if the URL had no .mpd/.m3u8 suffix.
 	if ct == "application/dash+xml" {
-		if m.cfg.YtdlpPath != "" {
-			if res, perr := m.probeWithYtdlp(ctx, finalURL, "dash", headers); perr == nil {
+		if ytdlpPath != "" {
+			if res, perr := m.probeWithYtdlp(ctx, ytdlpPath, finalURL, "dash", headers); perr == nil {
 				return res, nil
 			}
 		}
 		return m.probeStreamWithFFprobe(ctx, finalURL, "dash", headers)
 	}
 	if ct == "application/vnd.apple.mpegurl" || ct == "application/x-mpegurl" {
-		if m.cfg.YtdlpPath != "" {
-			if res, perr := m.probeWithYtdlp(ctx, finalURL, "hls", headers); perr == nil {
+		if ytdlpPath != "" {
+			if res, perr := m.probeWithYtdlp(ctx, ytdlpPath, finalURL, "hls", headers); perr == nil {
 				return res, nil
 			}
 		}
@@ -188,8 +192,8 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 	}
 
 	// If an arbitrary webpage returned text/html and yt-dlp is installed, try media extraction automatically.
-	if ct == "text/html" && m.cfg.YtdlpPath != "" {
-		if res, perr := m.probeWithYtdlp(ctx, finalURL, "media", headers); perr == nil {
+	if ct == "text/html" && ytdlpPath != "" {
+		if res, perr := m.probeWithYtdlp(ctx, ytdlpPath, finalURL, "media", headers); perr == nil {
 			return res, nil
 		}
 	}
@@ -223,7 +227,7 @@ func (m *Manager) probeDirectHTTP(ctx context.Context, u *url.URL, headers map[s
 	}, nil
 }
 
-func (m *Manager) probeWithYtdlp(ctx context.Context, rawURL, kind string, headers map[string]string) (*ProbeResult, error) {
+func (m *Manager) probeWithYtdlp(ctx context.Context, ytdlpPath, rawURL, kind string, headers map[string]string) (*ProbeResult, error) {
 	pctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
@@ -238,7 +242,7 @@ func (m *Manager) probeWithYtdlp(ctx context.Context, rawURL, kind string, heade
 	}
 	args = append(args, rawURL)
 
-	cmd := exec.CommandContext(pctx, m.cfg.YtdlpPath, args...)
+	cmd := exec.CommandContext(pctx, ytdlpPath, args...)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("yt-dlp probe failed: %w", err)

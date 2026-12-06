@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -411,5 +414,70 @@ func TestFFmpegHLSStreamDownload(t *testing.T) {
 	}
 	if len(data) < 1024 || !bytes.Contains(data[:64], []byte("ftyp")) {
 		t.Fatalf("expected valid MP4 output with ftyp box, got %d bytes", len(data))
+	}
+}
+
+func TestYtdlpInstallerSHA256Verification(t *testing.T) {
+	assetName, localName, err := ytdlpReleaseAsset(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Skipf("platform unsupported: %v", err)
+	}
+
+	fakeBin := []byte("filger-fake-ytdlp-binary-payload-v1")
+	sum := sha256.Sum256(fakeBin)
+	goodHash := hex.EncodeToString(sum[:])
+
+	var serveCorrupt atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/SHA2-256SUMS":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", goodHash, assetName)
+		case "/" + assetName:
+			if serveCorrupt.Load() {
+				_, _ = w.Write([]byte("tampered-binary-bytes"))
+				return
+			}
+			_, _ = w.Write(fakeBin)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mountRoot := t.TempDir()
+	stagingDir := t.TempDir()
+	binDir := t.TempDir()
+	d, _, _ := setupTestDB(t, mountRoot)
+
+	mgr := NewManager(d.DB, ManagerConfig{
+		Enabled:         true,
+		StagingDir:      stagingDir,
+		ManagedBinDir:   binDir,
+		AllowPrivateIPs: true,
+	})
+	defer mgr.Close()
+	mgr.ytdlpReleaseBaseURL = srv.URL
+
+	// 1. Corrupt payload must fail SHA-256 check and NOT leave a binary behind.
+	serveCorrupt.Store(true)
+	if _, err := mgr.InstallOrUpdateYtdlp(context.Background()); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 error on corrupt download, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(binDir, localName)); !os.IsNotExist(err) {
+		t.Fatalf("expected no binary installed on checksum failure, stat err=%v", err)
+	}
+
+	// 2. Valid payload installs cleanly and hot-activates manager status.
+	serveCorrupt.Store(false)
+	st, err := mgr.InstallOrUpdateYtdlp(context.Background())
+	if err != nil {
+		t.Fatalf("InstallOrUpdateYtdlp valid failed: %v", err)
+	}
+	if !st.YtdlpReady || !st.YtdlpManaged {
+		t.Fatalf("expected YtdlpReady=true & YtdlpManaged=true, got %+v", st)
+	}
+	got, err := os.ReadFile(filepath.Join(binDir, localName))
+	if err != nil || !bytes.Equal(got, fakeBin) {
+		t.Fatalf("installed binary mismatch: err=%v len=%d", err, len(got))
 	}
 }

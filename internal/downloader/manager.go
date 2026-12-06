@@ -76,6 +76,7 @@ type StatusInfo struct {
 	FFmpegVersion       string `json:"ffmpegVersion,omitempty"`
 	YtdlpReady          bool   `json:"ytdlpReady"`
 	YtdlpVersion        string `json:"ytdlpVersion,omitempty"`
+	YtdlpManaged        bool   `json:"ytdlpManaged"`
 	MaxConcurrent       int    `json:"maxConcurrent"`
 	MaxFileSizeMB       int64  `json:"maxFileSizeMb"`
 	AllowPrivateIPs     bool   `json:"allowPrivateIps"`
@@ -100,6 +101,7 @@ type EnqueueRequest struct {
 type ManagerConfig struct {
 	Enabled             bool
 	StagingDir          string
+	ManagedBinDir       string
 	FFmpegPath          string
 	FFprobePath         string
 	YtdlpPath           string
@@ -118,16 +120,20 @@ type activeWorker struct {
 }
 
 type Manager struct {
-	db            *sql.DB
-	cfg           ManagerConfig
-	ytdlpVersion  string
-	ffmpegVersion string
+	db                  *sql.DB
+	cfg                 ManagerConfig
+	ytdlpPath           string
+	ytdlpVersion        string
+	ytdlpManaged        bool
+	ytdlpReleaseBaseURL string
+	ffmpegVersion       string
 
-	sem     chan struct{}
-	mu      sync.Mutex
-	active  map[string]*activeWorker
-	subs    map[string]map[chan Task]struct{}
-	closing bool
+	sem       chan struct{}
+	mu        sync.Mutex
+	installMu sync.Mutex
+	active    map[string]*activeWorker
+	subs      map[string]map[chan Task]struct{}
+	closing   bool
 }
 
 func NewManager(db *sql.DB, cfg ManagerConfig) *Manager {
@@ -135,20 +141,40 @@ func NewManager(db *sql.DB, cfg ManagerConfig) *Manager {
 		cfg.MaxConcurrent = 3
 	}
 	if cfg.ConcurrentFragments <= 0 {
-		cfg.ConcurrentFragments = 4
+		cfg.ConcurrentFragments = 8
 	}
 	_ = os.MkdirAll(cfg.StagingDir, 0o750)
 
+	managed := false
+	if cfg.YtdlpPath != "" && cfg.ManagedBinDir != "" {
+		cleanBin := filepath.Clean(cfg.ManagedBinDir)
+		cleanYtdlp := filepath.Clean(cfg.YtdlpPath)
+		if strings.HasPrefix(strings.ToLower(cleanYtdlp), strings.ToLower(cleanBin)) {
+			managed = true
+		}
+	}
+
 	m := &Manager{
-		db:     db,
-		cfg:    cfg,
-		sem:    make(chan struct{}, cfg.MaxConcurrent),
-		active: make(map[string]*activeWorker),
-		subs:   make(map[string]map[chan Task]struct{}),
+		db:           db,
+		cfg:          cfg,
+		ytdlpPath:    cfg.YtdlpPath,
+		ytdlpManaged: managed,
+		sem:          make(chan struct{}, cfg.MaxConcurrent),
+		active:       make(map[string]*activeWorker),
+		subs:         make(map[string]map[chan Task]struct{}),
 	}
 
 	if cfg.YtdlpPath != "" {
-		m.ytdlpVersion = detectBinaryVersion(cfg.YtdlpPath, "--version")
+		m.ytdlpVersion = "ready"
+		ytPath := cfg.YtdlpPath
+		go func() {
+			ver := detectBinaryVersion(ytPath, "--version")
+			m.mu.Lock()
+			if m.ytdlpPath == ytPath {
+				m.ytdlpVersion = ver
+			}
+			m.mu.Unlock()
+		}()
 	}
 	if cfg.FFmpegPath != "" {
 		m.ffmpegVersion = detectBinaryVersion(cfg.FFmpegPath, "-version")
@@ -156,6 +182,12 @@ func NewManager(db *sql.DB, cfg ManagerConfig) *Manager {
 
 	m.recoverInterruptedTasks()
 	return m
+}
+
+func (m *Manager) getYtdlp() (binPath, version string, managed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ytdlpPath, m.ytdlpVersion, m.ytdlpManaged
 }
 
 func (m *Manager) Close() {
@@ -177,13 +209,15 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) Status() StatusInfo {
+	ytPath, ytVer, ytManaged := m.getYtdlp()
 	return StatusInfo{
 		Enabled:             m.cfg.Enabled,
 		HTTPReady:           true,
 		FFmpegReady:         m.cfg.FFmpegPath != "",
 		FFmpegVersion:       m.ffmpegVersion,
-		YtdlpReady:          m.cfg.YtdlpPath != "",
-		YtdlpVersion:        m.ytdlpVersion,
+		YtdlpReady:          ytPath != "",
+		YtdlpVersion:        ytVer,
+		YtdlpManaged:        ytManaged,
 		MaxConcurrent:       m.cfg.MaxConcurrent,
 		MaxFileSizeMB:       m.cfg.MaxFileSizeMB,
 		AllowPrivateIPs:     m.cfg.AllowPrivateIPs,
@@ -715,7 +749,7 @@ func boolInt(b bool) int {
 }
 
 func detectBinaryVersion(binPath, flag string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binPath, flag).Output()
 	if err != nil {
