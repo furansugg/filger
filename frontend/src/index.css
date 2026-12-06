@@ -67,3 +67,21 @@ video::cue {
   font-weight: 600;
   line-height: 1.4;
 }
+
+/* Guarantee edge-to-edge 100% viewport sizing in Fullscreen across all browsers */
+:fullscreen,
+:-webkit-full-screen {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  background-color: #000000 !important;
+}
+
+:fullscreen video,
+:-webkit-full-screen video {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+}

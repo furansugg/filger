@@ -49,6 +49,10 @@ export function PreviewModal({
     if (!entry) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        const doc = document as Document & { webkitFullscreenElement?: Element | null };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          return;
+        }
         e.preventDefault();
         onClose();
       }

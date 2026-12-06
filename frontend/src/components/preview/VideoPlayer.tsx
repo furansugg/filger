@@ -91,7 +91,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
   const [switchingQuality, setSwitchingQuality] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
 
   // Hover / Touch Scrubber Preview State
   const [hoverState, setHoverState] = useState<{
@@ -339,20 +341,81 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   }, [duration]);
 
   const toggleFullscreen = useCallback(() => {
-    const el = containerRef.current;
+    const el = containerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (!el) return;
-    if (!document.fullscreenElement) {
-      el.requestFullscreen?.().catch(() => {});
+
+    const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+    if (!fsEl) {
+      if (el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {
+          v?.webkitEnterFullscreen?.();
+        });
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+      } else if (v?.webkitEnterFullscreen) {
+        // iOS Safari fallback where div.requestFullscreen is unavailable
+        v.webkitEnterFullscreen();
+      }
     } else {
-      document.exitFullscreen?.().catch(() => {});
+      if (doc.exitFullscreen) {
+        doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      }
     }
   }, []);
 
   useEffect(() => {
-    const onFs = () => setIsFullscreen(!!document.fullscreenElement);
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const onFs = () => {
+      const active = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+      setIsFullscreen(active);
+      setControlsVisible(true);
+    };
     document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
   }, []);
+
+  // Auto-hide floating HUD & cursor after inactivity while playing in fullscreen
+  const bumpControlsVisibility = useCallback(() => {
+    setControlsVisible(true);
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (isFullscreen && playing && !qualityMenuOpen && !subMenuOpen && !hoverState) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 2800);
+    }
+  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, hoverState]);
+
+  useEffect(() => {
+    if (!isFullscreen || !playing || qualityMenuOpen || subMenuOpen || hoverState) {
+      setControlsVisible(true);
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      return;
+    }
+    bumpControlsVisibility();
+    return () => {
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, hoverState, bumpControlsVisibility]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -462,10 +525,29 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     return `HLS Transcode • ${activeQualityObj.id}${enc}`;
   }, [activeQualityObj, info]);
 
+  const hudVisible = !isFullscreen || controlsVisible || !playing || qualityMenuOpen || subMenuOpen || !!hoverState;
+
   return (
-    <div ref={containerRef} className="flex flex-col w-full h-full bg-[#07090F] text-white select-none">
-      {/* Top Status Strip inside Player */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#111520] border-b border-[#232B3E] text-xs">
+    <div
+      ref={containerRef}
+      onMouseMove={isFullscreen ? bumpControlsVisibility : undefined}
+      onTouchStart={isFullscreen ? bumpControlsVisibility : undefined}
+      className={
+        isFullscreen
+          ? `relative w-screen h-screen bg-black text-white select-none overflow-hidden ${hudVisible ? '' : 'cursor-none'}`
+          : 'relative flex flex-col w-full h-full bg-[#07090F] text-white select-none'
+      }
+    >
+      {/* Top Status Strip inside Player (floating overlay in Fullscreen) */}
+      <div
+        className={
+          isFullscreen
+            ? `absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-10 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-xs transition-opacity duration-300 ${
+                hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              }`
+            : 'flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#111520] border-b border-[#232B3E] text-xs'
+        }
+      >
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-semibold truncate text-slate-100">{fileName}</span>
           {info && info.width > 0 && (
@@ -488,10 +570,20 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       </div>
 
       {/* Video Stage */}
-      <div className="relative flex-1 bg-black flex items-center justify-center min-h-[240px] overflow-hidden">
+      <div
+        className={
+          isFullscreen
+            ? 'relative w-full h-full bg-black flex items-center justify-center overflow-hidden'
+            : 'relative flex-1 bg-black flex items-center justify-center min-h-[240px] overflow-hidden'
+        }
+      >
         <video
           ref={videoRef}
-          onClick={togglePlay}
+          onClick={() => {
+            togglePlay();
+            if (isFullscreen) bumpControlsVisibility();
+          }}
+          onDoubleClick={toggleFullscreen}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => {
@@ -509,7 +601,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           playsInline
           preload="auto"
           crossOrigin="use-credentials"
-          className="w-full h-full max-h-[65vh] object-contain cursor-pointer"
+          className={
+            isFullscreen
+              ? `w-full h-full max-w-none max-h-none object-contain ${hudVisible ? 'cursor-pointer' : 'cursor-none'}`
+              : 'w-full h-full max-h-[65vh] object-contain cursor-pointer'
+          }
         >
           {info?.subtitles.map((sub) => (
             <track
@@ -544,7 +640,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
         {/* Desktop Quality Selector Popover (anchored bottom-right over video stage) */}
         {qualityMenuOpen && info && (
-          <div className="hidden md:block absolute right-5 bottom-4 z-30 w-72 rounded-2xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2.5 shadow-2xl">
+          <div
+            className={`hidden md:block absolute right-5 ${
+              isFullscreen ? 'bottom-28' : 'bottom-4'
+            } z-30 w-72 rounded-2xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2.5 shadow-2xl`}
+          >
             <div className="flex items-center justify-between px-2 pb-2 mb-1 border-b border-[#232B3E]">
               <span className="text-xs font-bold text-white">Video Quality</span>
               <span className="font-mono-code text-[10px] text-slate-400">
@@ -599,7 +699,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
         {/* Subtitle Picker Popover */}
         {subMenuOpen && info && (
-          <div className="absolute right-32 bottom-4 z-30 w-56 rounded-xl border border-[#334155] bg-[#131826]/95 p-2 shadow-2xl">
+          <div
+            className={`absolute right-32 ${
+              isFullscreen ? 'bottom-28' : 'bottom-4'
+            } z-30 w-56 rounded-xl border border-[#334155] bg-[#131826]/95 p-2 shadow-2xl`}
+          >
             <div className="px-2 pb-1.5 mb-1 border-b border-[#232B3E] text-xs font-bold text-white">
               Subtitles (Sidecar .srt / .vtt)
             </div>
@@ -635,7 +739,15 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       </div>
 
       {/* Controls Deck + Timeline Scrubber with 16:9 Hover Thumbnail Preview Box */}
-      <div className="bg-[#131722] border-t border-[#232B3E] px-4 py-3 space-y-2.5">
+      <div
+        className={
+          isFullscreen
+            ? `absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-6 pt-12 pb-5 space-y-2.5 transition-opacity duration-300 ${
+                hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              }`
+            : 'bg-[#131722] border-t border-[#232B3E] px-4 py-3 space-y-2.5'
+        }
+      >
         {/* Custom Timeline Scrubber */}
         <div
           ref={scrubberRef}
@@ -864,7 +976,13 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
       {/* Mobile Quality Bottom Sheet */}
       {qualityMenuOpen && info && (
-        <div className="md:hidden bg-[#0F131C] border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto">
+        <div
+          className={
+            isFullscreen
+              ? 'md:hidden absolute inset-x-0 bottom-0 z-40 bg-[#0F131C]/95 backdrop-blur-md border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto'
+              : 'md:hidden bg-[#0F131C] border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto'
+          }
+        >
           <div className="flex items-center justify-between text-xs pb-1">
             <span className="font-bold text-white">Stream Quality (Mobile)</span>
             <span className="font-mono-code text-[10px] text-slate-400">Source: {info.height}p</span>
