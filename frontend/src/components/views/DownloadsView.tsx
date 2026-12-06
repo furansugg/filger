@@ -8,6 +8,7 @@ import {
   DownloadCloud,
   FolderOpen,
   Loader2,
+  MonitorPlay,
   Pause,
   Play,
   Plus,
@@ -26,6 +27,7 @@ import { useExplorerStore } from '../../stores/explorerStore';
 import { useToastStore } from '../../stores/toastStore';
 import { formatBytes, formatDate, formatDuration } from '../../utils/format';
 import { ExtensionModal } from '../modals/ExtensionModal';
+import { VPSBrowserModal } from '../modals/VPSBrowserModal';
 
 interface DownloadsViewProps {
   user: User;
@@ -85,6 +87,7 @@ export function DownloadsView({
   const [showInstallTip, setShowInstallTip] = useState(false);
   const [copiedTip, setCopiedTip] = useState(false);
   const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+  const [vpsBrowserOpen, setVpsBrowserOpen] = useState(false);
 
   const writableMount = useMemo(() => {
     const writable = mounts.filter((m) => !m.readOnly && (m.permissions ? m.permissions.write : true));
@@ -237,6 +240,16 @@ export function DownloadsView({
                 Clear Finished
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setVpsBrowserOpen(true)}
+              disabled={!writableMount}
+              className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-45"
+              title="Open interactive headless Chromium on your VPS to click Play & sniff IP-locked streams"
+            >
+              <MonitorPlay className="w-3.5 h-3.5" />
+              VPS Browser
+            </button>
             <button
               type="button"
               onClick={() => setExtensionModalOpen(true)}
@@ -639,6 +652,16 @@ export function DownloadsView({
         defaultMount={writableMount?.id || defaultMount}
         defaultPath={defaultPath || '/'}
         onClose={() => setExtensionModalOpen(false)}
+      />
+
+      <VPSBrowserModal
+        open={vpsBrowserOpen}
+        mounts={mounts}
+        defaultMount={writableMount?.id || defaultMount}
+        defaultPath={defaultPath || '/'}
+        initialUrl={quickUrl.trim()}
+        onClose={() => setVpsBrowserOpen(false)}
+        onDownloadQueued={onRefresh}
       />
     </div>
   );

@@ -378,6 +378,24 @@ func (s *Service) ListReadableSubpaths(ctx context.Context, user *User, mountID 
 	return out, rows.Err()
 }
 
+// HasAnyWriteAccess reports whether the user can write to at least one non-read-only mount or subpath.
+func (s *Service) HasAnyWriteAccess(ctx context.Context, user *User) (bool, error) {
+	if user == nil {
+		return false, nil
+	}
+	if user.Role == "admin" {
+		return true, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(1)
+		FROM permissions p
+		JOIN mounts m ON m.id = p.mount_id
+		WHERE p.user_id = ? AND p.can_write = 1 AND m.read_only = 0
+	`, user.ID).Scan(&count)
+	return count > 0, err
+}
+
 func pathMatchesPrefix(target, prefix string) bool {
 	if prefix == "/" {
 		return true

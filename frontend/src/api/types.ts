@@ -273,6 +273,52 @@ export interface DownloadStatusInfo {
   concurrentFragments: number;
 }
 
+export interface VPSBrowserSessionInfo {
+  id: string;
+  userId: string;
+  url: string;
+  title: string;
+  width: number;
+  height: number;
+  blockPopups: boolean;
+  blockedPopups: number;
+  frameSeq: number;
+  mediaCount: number;
+  startedAt: string;
+  lastActiveAt: string;
+  idleRemainSec: number;
+}
+
+export interface VPSBrowserStatus {
+  available: boolean;
+  browserName?: string;
+  browserPath?: string;
+  installHint: string;
+  idleTimeoutSec: number;
+  session?: VPSBrowserSessionInfo | null;
+}
+
+export interface VPSBrowserMediaItem {
+  id: string;
+  url: string;
+  category: 'stream' | 'video' | 'audio' | 'subtitle' | string;
+  format: string;
+  ext: string;
+  mimeType?: string;
+  size: number;
+  filename: string;
+  suggestedName: string;
+  lang?: string;
+  quality?: string;
+  engine: string;
+  host: string;
+  hasReferer: boolean;
+  hasOrigin: boolean;
+  hasCookie: boolean;
+  refererPreview?: string;
+  capturedAt: number;
+}
+
 export interface DownloadProbeResult {
   url: string;
   kind: 'direct' | 'dash' | 'hls' | 'media';

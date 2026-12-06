@@ -61,6 +61,7 @@ type MediaConfig struct {
 type DownloaderConfig struct {
 	Enabled             bool   `yaml:"enabled" json:"enabled"`
 	YtdlpPath           string `yaml:"ytdlp_path" json:"ytdlpPath"`
+	BrowserPath         string `yaml:"browser_path" json:"browserPath"`
 	MaxConcurrent       int    `yaml:"max_concurrent" json:"maxConcurrent"`
 	MaxFileSizeMB       int64  `yaml:"max_file_size_mb" json:"maxFileSizeMb"`
 	AllowPrivateIPs     bool   `yaml:"allow_private_ips" json:"allowPrivateIps"`
@@ -176,6 +177,9 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("FILGER_YTDLP_PATH")); v != "" {
 		cfg.Downloader.YtdlpPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_BROWSER_PATH")); v != "" {
+		cfg.Downloader.BrowserPath = v
 	}
 	if v := strings.TrimSpace(os.Getenv("FILGER_DOWNLOAD_MAX_CONCURRENT")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 16 {

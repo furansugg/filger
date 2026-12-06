@@ -23,6 +23,7 @@ import (
 	"github.com/filger/filger/internal/media"
 	"github.com/filger/filger/internal/share"
 	"github.com/filger/filger/internal/trash"
+	"github.com/filger/filger/internal/vpsbrowser"
 )
 
 type Server struct {
@@ -37,6 +38,7 @@ type Server struct {
 	trickplay    *media.TrickplayService
 	transcode    *media.Engine
 	downloads    *downloader.Manager
+	vpsBrowser   *vpsbrowser.Manager
 	jobs         *jobs.Manager
 	loginLimiter *auth.RateLimiter
 	shareLimiter *auth.RateLimiter
@@ -140,6 +142,12 @@ func New(cfg *config.Config, database *db.DB, webFS fs.FS) *Server {
 		},
 	})
 
+	s.vpsBrowser = vpsbrowser.NewManager(vpsbrowser.ManagerConfig{
+		BrowserPath:     cfg.Downloader.BrowserPath,
+		ProfileBaseDir:  filepath.Join(cfg.Storage.DataDir, "cache", "vpsbrowser"),
+		AllowPrivateIPs: cfg.Downloader.AllowPrivateIPs,
+	})
+
 	s.router = s.buildRouter()
 	go s.maintenanceLoop()
 	return s
@@ -156,6 +164,9 @@ func (s *Server) Close() {
 	}
 	if s.downloads != nil {
 		s.downloads.Close()
+	}
+	if s.vpsBrowser != nil {
+		s.vpsBrowser.Close()
 	}
 }
 
@@ -296,6 +307,19 @@ func (s *Server) buildRouter() chi.Router {
 			r.Post("/{id}/cancel", s.handleDownloadsCancel)
 			r.Post("/{id}/retry", s.handleDownloadsRetry)
 			r.Delete("/{id}", s.handleDownloadsDelete)
+		})
+
+		r.Route("/api/v1/vps-browser", func(r chi.Router) {
+			r.Get("/status", s.handleVPSBrowserStatus)
+			r.Post("/start", s.handleVPSBrowserStart)
+			r.Delete("/session", s.handleVPSBrowserStop)
+			r.Post("/navigate", s.handleVPSBrowserNavigate)
+			r.Post("/input", s.handleVPSBrowserInput)
+			r.Post("/settings", s.handleVPSBrowserSettings)
+			r.Post("/clear-media", s.handleVPSBrowserClearMedia)
+			r.Get("/frame", s.handleVPSBrowserFrame)
+			r.Get("/media", s.handleVPSBrowserMedia)
+			r.Post("/download", s.handleVPSBrowserDownload)
 		})
 
 		r.Get("/api/v1/jobs", s.handleJobsList)

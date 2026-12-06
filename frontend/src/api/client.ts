@@ -19,6 +19,9 @@ import type {
   TrickplayMeta,
   User,
   VideoInfo,
+  VPSBrowserMediaItem,
+  VPSBrowserSessionInfo,
+  VPSBrowserStatus,
 } from './types';
 
 let cachedCsrfToken = '';
@@ -110,6 +113,55 @@ export const api = {
     }),
   extensionZipUrl: (browser: 'chromium' | 'firefox') =>
     `/api/v1/downloads/extension.zip?browser=${encodeURIComponent(browser)}`,
+
+  // Interactive VPS Browser (CDP Viewport + Sniffer)
+  vpsBrowserStatus: () => apiFetch<{ status: VPSBrowserStatus }>('/api/v1/vps-browser/status'),
+  vpsBrowserStart: (body: { url?: string; blockPopups?: boolean }) =>
+    apiFetch<{ session: VPSBrowserSessionInfo; status: VPSBrowserStatus }>('/api/v1/vps-browser/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  vpsBrowserStop: () => apiFetch<{ ok: boolean }>('/api/v1/vps-browser/session', { method: 'DELETE' }),
+  vpsBrowserNavigate: (body: { url?: string; action?: 'back' | 'forward' | 'reload' }) =>
+    apiFetch<{ session: VPSBrowserSessionInfo }>('/api/v1/vps-browser/navigate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  vpsBrowserInput: (body: {
+    type: 'click' | 'dblclick' | 'rightclick' | 'move' | 'wheel' | 'key' | 'text';
+    x?: number;
+    y?: number;
+    deltaX?: number;
+    deltaY?: number;
+    key?: string;
+    text?: string;
+  }) =>
+    apiFetch<{ ok: boolean }>('/api/v1/vps-browser/input', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  vpsBrowserSettings: (body: { blockPopups: boolean }) =>
+    apiFetch<{ session: VPSBrowserSessionInfo }>('/api/v1/vps-browser/settings', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  vpsBrowserClearMedia: () => apiFetch<{ ok: boolean }>('/api/v1/vps-browser/clear-media', { method: 'POST' }),
+  vpsBrowserMedia: () =>
+    apiFetch<{ session: VPSBrowserSessionInfo; items: VPSBrowserMediaItem[] }>('/api/v1/vps-browser/media'),
+  vpsBrowserDownload: (body: {
+    itemId: string;
+    mount: string;
+    targetDir: string;
+    filename?: string;
+    engine?: string;
+    quality?: string;
+    includeCookies?: boolean;
+    subtitleIds?: string[];
+  }) =>
+    apiFetch<{ download?: DownloadTask; downloads: DownloadTask[] }>('/api/v1/vps-browser/download', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // Mounts & FS
   listMounts: () => apiFetch<{ mounts: Mount[] }>('/api/v1/mounts'),
