@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ASS from 'assjs';
 import Hls from 'hls.js';
 import {
+  ArrowLeft,
   Check,
+  Folder,
+  FolderOpen,
   Maximize,
   Minimize,
   Pause,
@@ -14,9 +17,10 @@ import {
   Subtitles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { QualityOption, TrickplayMeta, VideoInfo } from '../../api/types';
+import type { FileEntry, QualityOption, SubtitleTrack, TrickplayMeta, VideoInfo } from '../../api/types';
 import { formatBitrate, formatDuration } from '../../utils/format';
 
 interface VideoPlayerProps {
@@ -108,6 +112,12 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
   const [activeSubId, setActiveSubId] = useState<string>('off');
   const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [customSubtitles, setCustomSubtitles] = useState<SubtitleTrack[]>([]);
+  const [subPickerOpen, setSubPickerOpen] = useState(false);
+  const [subPickerDir, setSubPickerDir] = useState('/');
+  const [subPickerEntries, setSubPickerEntries] = useState<FileEntry[]>([]);
+  const [subPickerLoading, setSubPickerLoading] = useState(false);
+  const [subPickerError, setSubPickerError] = useState('');
   const [assRenderMode, setAssRenderMode] = useState<'styled' | 'vtt'>('styled');
   const [assFallbackVtt, setAssFallbackVtt] = useState(false);
 
@@ -150,6 +160,8 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     setLoadingInfo(true);
     setErrorMsg('');
     setFallbackNotice('');
+    setCustomSubtitles([]);
+    setSubPickerOpen(false);
     directFallbackTriedRef.current = '';
 
     const fetcher = publicShareToken
@@ -414,12 +426,84 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     [info, activeQualityObj, attachSource, showFallbackNotice],
   );
 
+  const allSubtitles = useMemo(() => {
+    const base = info?.subtitles || [];
+    if (customSubtitles.length === 0) return base;
+    const seen = new Set(base.map((s) => s.relPath));
+    return [...base, ...customSubtitles.filter((s) => !seen.has(s.relPath))];
+  }, [info, customSubtitles]);
+
   const activeSubtitle = useMemo(
-    () => info?.subtitles.find((s) => s.id === activeSubId) || null,
-    [info, activeSubId],
+    () => allSubtitles.find((s) => s.id === activeSubId) || null,
+    [allSubtitles, activeSubId],
   );
   const isAssTrack = activeSubtitle ? activeSubtitle.format === 'ass' || activeSubtitle.format === 'ssa' : false;
   const useStyledAss = isAssTrack && assRenderMode === 'styled' && !assFallbackVtt;
+
+  const parentDirOfPath = useCallback((p: string) => {
+    const cleaned = (p || '/').replace(/\/+$/, '');
+    const idx = cleaned.lastIndexOf('/');
+    if (idx <= 0) return '/';
+    return cleaned.slice(0, idx);
+  }, []);
+
+  const loadSubPickerDir = useCallback(
+    async (targetDir: string) => {
+      if (!mountId) return;
+      setSubPickerLoading(true);
+      setSubPickerError('');
+      try {
+        const res = await api.listDir({ mount: mountId, path: targetDir || '/' });
+        setSubPickerDir(res.path || '/');
+        const filtered = (res.entries || []).filter((entry) => {
+          if (entry.isDir) return true;
+          const ext = (entry.ext || '').toLowerCase();
+          return ext === '.ass' || ext === '.ssa' || ext === '.srt' || ext === '.vtt';
+        });
+        setSubPickerEntries(filtered);
+      } catch (err) {
+        setSubPickerError(err instanceof Error ? err.message : 'Failed to browse folder');
+      } finally {
+        setSubPickerLoading(false);
+      }
+    },
+    [mountId],
+  );
+
+  const openSubPicker = useCallback(() => {
+    if (!mountId || publicShareToken) return;
+    setSubMenuOpen(false);
+    setQualityMenuOpen(false);
+    setSubPickerOpen(true);
+    loadSubPickerDir(parentDirOfPath(filePath));
+  }, [mountId, publicShareToken, loadSubPickerDir, parentDirOfPath, filePath]);
+
+  const handlePickSubtitleFile = useCallback((entry: FileEntry) => {
+    const ext = (entry.ext || '').toLowerCase().replace(/^\./, '');
+    const format = ext || 'srt';
+    const trackId = `custom:${entry.path}`;
+    const folderLabel = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) || '/' : '/';
+    const newTrack: SubtitleTrack = {
+      id: trackId,
+      label: entry.name,
+      lang: 'und',
+      fileName: entry.name,
+      relPath: entry.path,
+      format,
+    };
+    setCustomSubtitles((prev) => {
+      if (prev.some((t) => t.relPath === entry.path)) return prev;
+      return [...prev, newTrack];
+    });
+    const existing = info?.subtitles.find((s) => s.relPath === entry.path);
+    setAssFallbackVtt(false);
+    if (format === 'ass' || format === 'ssa') {
+      setAssRenderMode('styled');
+    }
+    setActiveSubId(existing ? existing.id : trackId);
+    setSubPickerOpen(false);
+    void folderLabel;
+  }, [info]);
 
   useEffect(() => {
     setAssFallbackVtt(false);
@@ -446,7 +530,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       ? api.publicShareSubtitleUrl(publicShareToken, activeSubtitle.relPath, true)
       : api.videoSubtitleUrl(mountId || '', activeSubtitle.relPath, true);
 
-    let onMeta: (() => void) | null = null;
+    let rafId: number | null = null;
+    let detachReadyListeners: (() => void) | null = null;
+    let detachSeekListener: (() => void) | null = null;
 
     fetch(rawSubUrl, { credentials: 'include', signal: controller.signal })
       .then((res) => {
@@ -455,8 +541,35 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       })
       .then((content) => {
         if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
-        const mountAss = () => {
-          if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
+        const v = videoRef.current;
+        let mounted = false;
+
+        const clearReadyListeners = () => {
+          v.removeEventListener('loadedmetadata', tryMountAss);
+          v.removeEventListener('loadeddata', tryMountAss);
+          v.removeEventListener('canplay', tryMountAss);
+          v.removeEventListener('resize', tryMountAss);
+        };
+        detachReadyListeners = clearReadyListeners;
+
+        const onSeeked = () => {
+          const inst = assInstanceRef.current;
+          if (!inst) return;
+          inst.delay = inst.delay;
+          if (!v.paused && !v.ended) {
+            v.dispatchEvent(new Event('playing'));
+          }
+        };
+
+        const tryMountAss = () => {
+          if (mounted || controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
+          const vid = videoRef.current;
+          const host = assContainerRef.current;
+          if (vid.readyState < 1 || vid.videoWidth <= 0 || vid.clientWidth <= 0) return;
+
+          mounted = true;
+          clearReadyListeners();
+
           if (assInstanceRef.current) {
             try {
               assInstanceRef.current.destroy();
@@ -466,22 +579,35 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             assInstanceRef.current = null;
           }
           try {
-            assInstanceRef.current = new ASS(content, videoRef.current, {
-              container: assContainerRef.current,
+            const instance = new ASS(content, vid, {
+              container: host,
               resampling: 'video_height',
             });
+            assInstanceRef.current = instance;
+
+            // assjs only starts its frame callback loop on 'play'/'playing' events.
+            // If playback already started (autoplay, switching tracks, or toggling Simple VTT -> Styled),
+            // kick off the render loop immediately so cues advance and clear properly.
+            if (!vid.paused && !vid.ended) {
+              vid.dispatchEvent(new Event('playing'));
+            }
           } catch (err) {
             console.warn('Styled ASS renderer failed, falling back to WebVTT:', err);
             setAssFallbackVtt(true);
           }
         };
 
-        const v = videoRef.current;
-        if (v.readyState >= 1 && v.videoWidth > 0) {
-          mountAss();
+        v.addEventListener('seeked', onSeeked);
+        detachSeekListener = () => v.removeEventListener('seeked', onSeeked);
+
+        if (v.readyState >= 1 && v.videoWidth > 0 && v.clientWidth > 0) {
+          tryMountAss();
         } else {
-          onMeta = mountAss;
-          v.addEventListener('loadedmetadata', mountAss, { once: true });
+          v.addEventListener('loadedmetadata', tryMountAss);
+          v.addEventListener('loadeddata', tryMountAss);
+          v.addEventListener('canplay', tryMountAss);
+          v.addEventListener('resize', tryMountAss);
+          rafId = window.requestAnimationFrame(() => tryMountAss());
         }
       })
       .catch((err) => {
@@ -492,8 +618,14 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
     return () => {
       controller.abort();
-      if (onMeta && videoRef.current) {
-        videoRef.current.removeEventListener('loadedmetadata', onMeta);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (detachReadyListeners) {
+        detachReadyListeners();
+      }
+      if (detachSeekListener) {
+        detachSeekListener();
       }
       if (assInstanceRef.current) {
         try {
@@ -513,10 +645,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     const tracks = video.textTracks;
     for (let i = 0; i < tracks.length; i++) {
       const tr = tracks[i];
-      const match = info?.subtitles[i];
+      const match = allSubtitles[i];
       tr.mode = !useStyledAss && match && match.id === activeSubId ? 'showing' : 'hidden';
     }
-  }, [activeSubId, info, useStyledAss]);
+  }, [activeSubId, allSubtitles, useStyledAss]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -584,15 +716,15 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
-    if (isFullscreen && playing && !qualityMenuOpen && !subMenuOpen && !hoverState) {
+    if (isFullscreen && playing && !qualityMenuOpen && !subMenuOpen && !subPickerOpen && !hoverState) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
       }, 2800);
     }
-  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, hoverState]);
+  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, subPickerOpen, hoverState]);
 
   useEffect(() => {
-    if (!isFullscreen || !playing || qualityMenuOpen || subMenuOpen || hoverState) {
+    if (!isFullscreen || !playing || qualityMenuOpen || subMenuOpen || subPickerOpen || hoverState) {
       setControlsVisible(true);
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
@@ -607,7 +739,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         hideTimerRef.current = null;
       }
     };
-  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, hoverState, bumpControlsVisibility]);
+  }, [isFullscreen, playing, qualityMenuOpen, subMenuOpen, subPickerOpen, hoverState, bumpControlsVisibility]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -646,16 +778,16 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           break;
         case 'c':
         case 'C':
-          if (info?.subtitles.length) {
+          if (allSubtitles.length) {
             e.preventDefault();
-            setActiveSubId((cur) => (cur === 'off' ? info.subtitles[0].id : 'off'));
+            setActiveSubId((cur) => (cur === 'off' ? allSubtitles[0].id : 'off'));
           }
           break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, seekBy, toggleFullscreen, info]);
+  }, [togglePlay, seekBy, toggleFullscreen, allSubtitles]);
 
   // Scrubber hover / touch calculation
   const computeScrubFromClientX = (clientX: number) => {
@@ -741,7 +873,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     return selectedQuality;
   }, [selectedQuality, info]);
 
-  const hudVisible = !isFullscreen || controlsVisible || !playing || qualityMenuOpen || subMenuOpen || !!hoverState;
+  const hudVisible = !isFullscreen || controlsVisible || !playing || qualityMenuOpen || subMenuOpen || subPickerOpen || !!hoverState;
 
   return (
     <div
@@ -787,9 +919,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             />
             {badgeText}
           </span>
-          {info && info.subtitles.length > 0 && (
+          {allSubtitles.length > 0 && (
             <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-code text-[10px] font-bold">
-              {useStyledAss ? 'ASS Styled' : `CC (${info.subtitles.length})`}
+              {useStyledAss ? 'ASS Styled' : `CC (${allSubtitles.length})`}
             </span>
           )}
         </div>
@@ -804,11 +936,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         }
       >
         <div
-          ref={assContainerRef}
           className={
             isFullscreen
-              ? 'relative w-full h-full flex items-center justify-center'
-              : 'relative w-full h-full max-h-[65vh] flex items-center justify-center'
+              ? 'relative w-full h-full'
+              : 'relative w-full h-[56vh] sm:h-[65vh] min-h-[240px]'
           }
         >
           <video
@@ -839,10 +970,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             className={
               isFullscreen
                 ? `w-full h-full max-w-none max-h-none object-contain ${hudVisible ? 'cursor-pointer' : 'cursor-none'}`
-                : 'w-full h-full max-h-[65vh] object-contain cursor-pointer'
+                : 'w-full h-full object-contain cursor-pointer'
             }
           >
-            {info?.subtitles.map((sub) => (
+            {allSubtitles.map((sub) => (
               <track
                 key={sub.id}
                 kind="subtitles"
@@ -857,6 +988,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               />
             ))}
           </video>
+          <div
+            ref={assContainerRef}
+            className="pointer-events-none absolute inset-0 overflow-hidden z-10"
+          />
         </div>
 
         {(loadingInfo || switchingQuality) && (
@@ -953,52 +1088,71 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           <div
             className={`absolute right-4 sm:right-32 ${
               isFullscreen ? 'bottom-28' : 'bottom-4'
-            } z-30 w-64 rounded-xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2 shadow-2xl`}
+            } z-30 w-72 rounded-xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2 shadow-2xl`}
           >
             <div className="px-2 pb-1.5 mb-1 border-b border-[#232B3E] text-xs font-bold text-white">
               Subtitles (.ass / .srt / .vtt)
             </div>
-            <button
-              onClick={() => {
-                setActiveSubId('off');
-                setSubMenuOpen(false);
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
-                activeSubId === 'off' ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
-              }`}
-            >
-              <span>Off</span>
-              {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-blue-400" />}
-            </button>
-            {info.subtitles.map((sub) => {
-              const isAss = sub.format === 'ass' || sub.format === 'ssa';
-              return (
-                <button
-                  key={sub.id}
-                  onClick={() => {
-                    setActiveSubId(sub.id);
-                    setSubMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
-                    activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
-                  }`}
-                >
-                  <span className="truncate">{sub.label}</span>
-                  <span className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={`px-1.5 py-0.2 rounded font-mono-code text-[9px] uppercase font-bold ${
-                        isAss
-                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
-                          : 'bg-slate-700/60 text-slate-300'
-                      }`}
-                    >
-                      {sub.format}
+            <div className="max-h-56 overflow-y-auto space-y-0.5">
+              <button
+                onClick={() => {
+                  setActiveSubId('off');
+                  setSubMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
+                  activeSubId === 'off' ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                }`}
+              >
+                <span>Off</span>
+                {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-blue-400" />}
+              </button>
+              {allSubtitles.map((sub) => {
+                const isAss = sub.format === 'ass' || sub.format === 'ssa';
+                const subFolderHint = sub.id.startsWith('custom:')
+                  ? parentDirOfPath(sub.relPath)
+                  : sub.id.includes('/')
+                    ? sub.id.slice(0, sub.id.lastIndexOf('/'))
+                    : '';
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => {
+                      setActiveSubId(sub.id);
+                      setSubMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
+                      activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                    }`}
+                  >
+                    <span className="min-w-0 text-left">
+                      <span className="block truncate">{sub.label}</span>
+                      {subFolderHint && (
+                        <span className="block truncate font-mono-code text-[9px] text-slate-400">
+                          {subFolderHint}
+                        </span>
+                      )}
                     </span>
-                    {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-1.5 py-0.2 rounded font-mono-code text-[9px] uppercase font-bold ${
+                          isAss
+                            ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
+                            : 'bg-slate-700/60 text-slate-300'
+                        }`}
+                      >
+                        {sub.format}
+                      </span>
+                      {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                    </span>
+                  </button>
+                );
+              })}
+              {allSubtitles.length === 0 && (
+                <div className="px-2.5 py-2 text-[11px] text-slate-400">
+                  No sidecar subtitles found in this folder or its subfolders.
+                </div>
+              )}
+            </div>
             {isAssTrack && (
               <div className="mt-1.5 pt-1.5 border-t border-[#232B3E] flex items-center justify-between px-2 text-[11px]">
                 <span className="text-slate-400">ASS Renderer</span>
@@ -1027,6 +1181,98 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                 </div>
               </div>
             )}
+            {!publicShareToken && mountId && (
+              <div className="mt-1.5 pt-1.5 border-t border-[#232B3E]">
+                <button
+                  type="button"
+                  onClick={openSubPicker}
+                  className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#181E2C] hover:bg-[#1E2538] border border-[#2E3952] text-[11px] font-semibold text-blue-300"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Load subtitle from folder...
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Manual Server Subtitle File Picker Overlay */}
+        {subPickerOpen && !publicShareToken && mountId && (
+          <div className="absolute inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-[#334155] bg-[#131826] shadow-2xl overflow-hidden flex flex-col max-h-[82%]">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#0F131C] border-b border-[#232B3E]">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">Choose Subtitle File</div>
+                  <div className="font-mono-code text-[10px] text-slate-400 truncate">{subPickerDir}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubPickerOpen(false)}
+                  className="p-1 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-300"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="px-3 py-2 border-b border-[#232B3E] flex items-center justify-between gap-2 bg-[#111520]">
+                <button
+                  type="button"
+                  disabled={subPickerDir === '/' || subPickerLoading}
+                  onClick={() => loadSubPickerDir(parentDirOfPath(subPickerDir))}
+                  className="px-2.5 py-1 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] disabled:opacity-40 text-[11px] font-semibold text-slate-200 flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3 h-3" /> Up
+                </button>
+                <span className="text-[10px] text-slate-400">Supports .ass, .ssa, .srt, .vtt</span>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {subPickerLoading ? (
+                  <div className="py-8 text-center text-xs text-slate-400">Loading folder...</div>
+                ) : subPickerError ? (
+                  <div className="py-6 px-3 text-center text-xs text-rose-300">{subPickerError}</div>
+                ) : subPickerEntries.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    No folders or subtitle files here.
+                  </div>
+                ) : (
+                  subPickerEntries.map((entry) => {
+                    const ext = (entry.ext || '').toLowerCase().replace(/^\./, '');
+                    const isAss = ext === 'ass' || ext === 'ssa';
+                    return (
+                      <button
+                        key={entry.path}
+                        type="button"
+                        onClick={() =>
+                          entry.isDir ? loadSubPickerDir(entry.path) : handlePickSubtitleFile(entry)
+                        }
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-slate-200 hover:bg-[#1E2538] transition-colors"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          {entry.isDir ? (
+                            <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                          ) : (
+                            <Subtitles className="w-4 h-4 text-purple-300 shrink-0" />
+                          )}
+                          <span className="truncate">{entry.name}</span>
+                        </span>
+                        {!entry.isDir && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono-code text-[9px] uppercase font-bold shrink-0 ${
+                              isAss
+                                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
+                                : 'bg-slate-700/60 text-slate-300'
+                            }`}
+                          >
+                            {ext}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1197,7 +1443,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           </div>
 
           <div className="flex items-center gap-1.5">
-            {info && info.subtitles.length > 0 && (
+            {info && (allSubtitles.length > 0 || (!publicShareToken && !!mountId)) && (
               <button
                 onClick={() => {
                   setSubMenuOpen((v) => !v);

@@ -40,7 +40,160 @@ func IsSupportedSubtitleExt(ext string) bool {
 	}
 }
 
-// DiscoverSidecarSubtitles locates .srt, .vtt, .ass, and .ssa files matching the video's basename in the same folder.
+func isVideoExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".m2ts", ".mts", ".flv", ".wmv", ".ogv":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSubtitleDirName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "subs", "subtitles", "sub", "subtitle", "cc", "captions", "tracks",
+		"subindo", "sub indo", "sub_indo", "sub-indo", "subtitle indo", "subtitles indo":
+		return true
+	default:
+		return false
+	}
+}
+
+var leadingTrackNumRe = regexp.MustCompile(`^\d+\s*[_\-. ]\s*`)
+
+func isKnownLangToken(token string) bool {
+	switch strings.ToLower(strings.TrimSpace(token)) {
+	case "id", "ind", "ina", "indo", "subindo", "indonesian",
+		"en", "eng", "english",
+		"ja", "jp", "jpn", "japanese",
+		"ko", "kor", "korean",
+		"zh", "chi", "zho", "chs", "cht", "chinese",
+		"ms", "msa", "may", "malay",
+		"es", "spa", "spanish",
+		"fr", "fra", "french",
+		"de", "deu", "ger", "german",
+		"pt", "por", "portuguese",
+		"ru", "rus", "russian",
+		"ar", "ara", "arabic",
+		"th", "tha", "thai",
+		"vi", "vie", "vietnamese",
+		"forced", "sdh", "cc", "signs", "songs", "full":
+		return true
+	default:
+		return false
+	}
+}
+
+func matchSubtitleStem(fileName, videoStem string) (matched bool, lang string, label string) {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	fmtTag := strings.TrimPrefix(ext, ".")
+	stem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+	stemLower := strings.ToLower(stem)
+	videoStemLower := strings.ToLower(videoStem)
+
+	if stemLower == videoStemLower {
+		return true, "und", "Default (" + strings.ToUpper(fmtTag) + ")"
+	}
+	if strings.HasPrefix(stemLower, videoStemLower+".") {
+		suffix := strings.TrimSpace(stem[len(videoStem)+1:])
+		if suffix != "" && !strings.Contains(suffix, "/") && len(suffix) <= 32 {
+			langCode := strings.ToLower(suffix)
+			lbl := friendlyLangLabel(langCode)
+			if fmtTag == "ass" || fmtTag == "ssa" {
+				lbl += " (" + strings.ToUpper(fmtTag) + ")"
+			}
+			return true, langCode, lbl
+		}
+	}
+	// Also support common separators like Video_id.ass, Video-en.srt, Video [id].ass when suffix is a known language tag.
+	if len(stem) > len(videoStem)+1 && strings.HasPrefix(stemLower, videoStemLower) {
+		rest := stem[len(videoStem):]
+		first := rest[0]
+		if first == '_' || first == '-' || first == ' ' {
+			token := strings.TrimSpace(rest[1:])
+			token = strings.Trim(token, "[]()")
+			if isKnownLangToken(token) {
+				langCode := strings.ToLower(token)
+				lbl := friendlyLangLabel(langCode)
+				if fmtTag == "ass" || fmtTag == "ssa" {
+					lbl += " (" + strings.ToUpper(fmtTag) + ")"
+				}
+				return true, langCode, lbl
+			}
+		}
+	}
+	return false, "", ""
+}
+
+func labelFromDedicatedSubFile(fileName string) (lang string, label string) {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	fmtTag := strings.TrimPrefix(ext, ".")
+	stem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+	cleaned := strings.TrimSpace(leadingTrackNumRe.ReplaceAllString(stem, ""))
+	if cleaned == "" {
+		cleaned = stem
+	}
+	lang = "und"
+	lbl := cleaned
+	lowerCleaned := strings.ToLower(cleaned)
+	if isKnownLangToken(lowerCleaned) {
+		lang = normalizeLangCode(lowerCleaned)
+		lbl = friendlyLangLabel(lowerCleaned)
+	} else {
+		// Try first token (e.g. "Indonesian (Forced)" or "en-US")
+		fields := strings.FieldsFunc(cleaned, func(r rune) bool {
+			return r == ' ' || r == '_' || r == '.' || r == '-' || r == '(' || r == ')' || r == '[' || r == ']'
+		})
+		if len(fields) > 0 && isKnownLangToken(strings.ToLower(fields[0])) {
+			lang = normalizeLangCode(strings.ToLower(fields[0]))
+			if len(fields) == 1 {
+				lbl = friendlyLangLabel(strings.ToLower(fields[0]))
+			}
+		}
+	}
+	if fmtTag == "ass" || fmtTag == "ssa" {
+		lbl += " (" + strings.ToUpper(fmtTag) + ")"
+	}
+	return lang, lbl
+}
+
+func normalizeLangCode(token string) string {
+	switch strings.ToLower(token) {
+	case "id", "ind", "ina", "indo", "subindo", "indonesian":
+		return "id"
+	case "en", "eng", "english":
+		return "en"
+	case "ja", "jp", "jpn", "japanese":
+		return "ja"
+	case "ko", "kor", "korean":
+		return "ko"
+	case "zh", "chi", "zho", "chs", "cht", "chinese":
+		return "zh"
+	case "ms", "msa", "may", "malay":
+		return "ms"
+	case "es", "spa", "spanish":
+		return "es"
+	case "fr", "fra", "french":
+		return "fr"
+	case "de", "deu", "ger", "german":
+		return "de"
+	case "pt", "por", "portuguese":
+		return "pt"
+	case "ru", "rus", "russian":
+		return "ru"
+	case "ar", "ara", "arabic":
+		return "ar"
+	case "th", "tha", "thai":
+		return "th"
+	case "vi", "vie", "vietnamese":
+		return "vi"
+	default:
+		return "und"
+	}
+}
+
+// DiscoverSidecarSubtitles locates .srt, .vtt, .ass, and .ssa files matching the video in the same folder
+// as well as in immediate subfolders (e.g. Subs/, Subtitles/, Subs/<videoStem>/, or custom subtitle folders).
 func DiscoverSidecarSubtitles(videoAbsPath, videoVirtualPath string) []SubtitleTrack {
 	dir := filepath.Dir(videoAbsPath)
 	virtualDir := path.Dir(videoVirtualPath)
@@ -53,7 +206,44 @@ func DiscoverSidecarSubtitles(videoAbsPath, videoVirtualPath string) []SubtitleT
 		return nil
 	}
 
+	// Count video files in the same folder so single-movie folders can auto-load Subs/*.srt even when filenames differ.
+	videoCount := 0
+	for _, e := range entries {
+		if !e.IsDir() && isVideoExt(filepath.Ext(e.Name())) {
+			videoCount++
+		}
+	}
+	singleVideoFolder := videoCount <= 1
+
+	joinVirtual := func(relParts ...string) string {
+		parts := make([]string, 0, len(relParts)+1)
+		if virtualDir != "/" && virtualDir != "." && virtualDir != "" {
+			parts = append(parts, virtualDir)
+		} else {
+			parts = append(parts, "/")
+		}
+		parts = append(parts, relParts...)
+		return path.Join(parts...)
+	}
+
 	tracks := make([]SubtitleTrack, 0)
+	seen := make(map[string]struct{})
+	addTrack := func(id, label, lang, fileName, relPath, fmtTag string) {
+		if _, dup := seen[relPath]; dup {
+			return
+		}
+		seen[relPath] = struct{}{}
+		tracks = append(tracks, SubtitleTrack{
+			ID:       id,
+			Label:    label,
+			Lang:     lang,
+			FileName: fileName,
+			RelPath:  relPath,
+			Format:   fmtTag,
+		})
+	}
+
+	// 1. Same folder sidecar subtitles
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -63,47 +253,101 @@ func DiscoverSidecarSubtitles(videoAbsPath, videoVirtualPath string) []SubtitleT
 		if !IsSupportedSubtitleExt(ext) {
 			continue
 		}
-		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		stemLower := strings.ToLower(stem)
-		fmtTag := strings.TrimPrefix(ext, ".")
-
-		lang := "und"
-		label := "Default"
-		matched := false
-		if stemLower == videoStemLower {
-			matched = true
-			label = "Default (" + strings.ToUpper(fmtTag) + ")"
-		} else if strings.HasPrefix(stemLower, videoStemLower+".") {
-			suffix := stem[len(videoStem)+1:]
-			if suffix != "" && !strings.Contains(suffix, "/") && len(suffix) <= 24 {
-				matched = true
-				lang = strings.ToLower(suffix)
-				label = friendlyLangLabel(lang)
-				if fmtTag == "ass" || fmtTag == "ssa" {
-					label += " (" + strings.ToUpper(fmtTag) + ")"
-				}
-			}
-		}
-
+		matched, lang, label := matchSubtitleStem(name, videoStem)
 		if !matched {
 			continue
 		}
-		rel := "/" + name
-		if virtualDir != "/" && virtualDir != "." {
-			rel = path.Join(virtualDir, name)
+		addTrack(name, label, lang, name, joinVirtual(name), strings.TrimPrefix(ext, "."))
+	}
+
+	// 2. Immediate subfolders (bounded to avoid slow scans on huge directories)
+	const maxSubdirsToScan = 40
+	const maxFilesPerSubdir = 200
+	scannedDirs := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
 		}
-		tracks = append(tracks, SubtitleTrack{
-			ID:       name,
-			Label:    label,
-			Lang:     lang,
-			FileName: name,
-			RelPath:  rel,
-			Format:   fmtTag,
-		})
+		subDirName := e.Name()
+		if strings.HasPrefix(subDirName, ".") || strings.EqualFold(subDirName, ".filger-trash") {
+			continue
+		}
+		if scannedDirs >= maxSubdirsToScan {
+			break
+		}
+		scannedDirs++
+
+		subDirAbs := filepath.Join(dir, subDirName)
+		subEntries, serr := os.ReadDir(subDirAbs)
+		if serr != nil {
+			continue
+		}
+		recognizedSubDir := isSubtitleDirName(subDirName)
+		limit := len(subEntries)
+		if limit > maxFilesPerSubdir {
+			limit = maxFilesPerSubdir
+		}
+
+		for _, se := range subEntries[:limit] {
+			seName := se.Name()
+			if se.IsDir() {
+				// Per-video nested folder inside Subs/ or Subtitles/, e.g. Subs/<videoStem>/2_Indonesian.ass
+				if recognizedSubDir && strings.EqualFold(seName, videoStemLower) {
+					nestedAbs := filepath.Join(subDirAbs, seName)
+					nestedEntries, nerr := os.ReadDir(nestedAbs)
+					if nerr != nil {
+						continue
+					}
+					for _, ne := range nestedEntries {
+						if ne.IsDir() {
+							continue
+						}
+						neName := ne.Name()
+						neExt := strings.ToLower(filepath.Ext(neName))
+						if !IsSupportedSubtitleExt(neExt) {
+							continue
+						}
+						matched, lang, label := matchSubtitleStem(neName, videoStem)
+						if !matched {
+							lang, label = labelFromDedicatedSubFile(neName)
+						}
+						id := path.Join(subDirName, seName, neName)
+						addTrack(id, label, lang, neName, joinVirtual(subDirName, seName, neName), strings.TrimPrefix(neExt, "."))
+					}
+				}
+				continue
+			}
+
+			ext := strings.ToLower(filepath.Ext(seName))
+			if !IsSupportedSubtitleExt(ext) {
+				continue
+			}
+			matched, lang, label := matchSubtitleStem(seName, videoStem)
+			if matched {
+				// If stem matched identically (Default) inside a descriptive subfolder like "Sub Indo", show subfolder hint.
+				if lang == "und" && !recognizedSubDir {
+					label = fmt.Sprintf("%s (%s)", subDirName, strings.ToUpper(strings.TrimPrefix(ext, ".")))
+				}
+				id := path.Join(subDirName, seName)
+				addTrack(id, label, lang, seName, joinVirtual(subDirName, seName), strings.TrimPrefix(ext, "."))
+				continue
+			}
+			// Single-video folder shortcut: e.g. /Movie/Movie.mp4 + /Movie/Subs/2_Indonesian.ass
+			if recognizedSubDir && singleVideoFolder {
+				lang, label = labelFromDedicatedSubFile(seName)
+				id := path.Join(subDirName, seName)
+				addTrack(id, label, lang, seName, joinVirtual(subDirName, seName), strings.TrimPrefix(ext, "."))
+			}
+		}
 	}
 
 	sort.Slice(tracks, func(i, j int) bool {
-		return tracks[i].FileName < tracks[j].FileName
+		iSub := strings.Contains(tracks[i].ID, "/")
+		jSub := strings.Contains(tracks[j].ID, "/")
+		if iSub != jSub {
+			return !iSub // same-folder tracks first
+		}
+		return strings.ToLower(tracks[i].ID) < strings.ToLower(tracks[j].ID)
 	})
 	return tracks
 }
@@ -383,33 +627,33 @@ func cleanASSTextToVTT(raw string) (string, bool) {
 
 func friendlyLangLabel(code string) string {
 	switch strings.ToLower(code) {
-	case "id", "ind", "ina", "indo", "subindo":
+	case "id", "ind", "ina", "indo", "subindo", "indonesian":
 		return "Indonesian"
-	case "en", "eng":
+	case "en", "eng", "english":
 		return "English"
-	case "ja", "jpn":
+	case "ja", "jp", "jpn", "japanese":
 		return "Japanese"
-	case "ko", "kor":
+	case "ko", "kor", "korean":
 		return "Korean"
-	case "zh", "chi", "zho":
+	case "zh", "chi", "zho", "chs", "cht", "chinese":
 		return "Chinese"
-	case "ms", "msa", "may":
+	case "ms", "msa", "may", "malay":
 		return "Malay"
-	case "es", "spa":
+	case "es", "spa", "spanish":
 		return "Spanish"
-	case "fr", "fra":
+	case "fr", "fra", "french":
 		return "French"
-	case "de", "deu", "ger":
+	case "de", "deu", "ger", "german":
 		return "German"
-	case "pt", "por":
+	case "pt", "por", "portuguese":
 		return "Portuguese"
-	case "ru", "rus":
+	case "ru", "rus", "russian":
 		return "Russian"
-	case "ar", "ara":
+	case "ar", "ara", "arabic":
 		return "Arabic"
-	case "th", "tha":
+	case "th", "tha", "thai":
 		return "Thai"
-	case "vi", "vie":
+	case "vi", "vie", "vietnamese":
 		return "Vietnamese"
 	default:
 		return strings.ToUpper(code)

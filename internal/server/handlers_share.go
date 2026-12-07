@@ -404,10 +404,26 @@ func (s *Server) handlePublicShareSubtitle(w http.ResponseWriter, r *http.Reques
 	}
 	subPath := r.URL.Query().Get("path")
 	if !sh.IsDir {
-		// Allow sibling subtitle file in same dir if matching video stem
-		parentDir := path.Dir(sh.RelPath)
-		subName := path.Base(subPath)
-		subAbs, _, serr := filgerfs.ResolveSafePath(m.RootPath, path.Join(parentDir, subName), m.FollowSymlinks)
+		// Allow only sidecar subtitle tracks discovered for the shared video (same folder or subtitle subfolder).
+		videoAbs, cleanVideo, verr := filgerfs.ResolveSafePath(m.RootPath, sh.RelPath, m.FollowSymlinks)
+		if verr != nil {
+			writeError(w, mapFSError(verr), verr.Error())
+			return
+		}
+		tracks := media.DiscoverSidecarSubtitles(videoAbs, cleanVideo)
+		cleanRequested := path.Clean("/" + strings.TrimPrefix(subPath, "/"))
+		matchedRel := ""
+		for _, tr := range tracks {
+			if path.Clean("/"+strings.TrimPrefix(tr.RelPath, "/")) == cleanRequested {
+				matchedRel = tr.RelPath
+				break
+			}
+		}
+		if matchedRel == "" {
+			writeError(w, http.StatusNotFound, "subtitle file unavailable")
+			return
+		}
+		subAbs, _, serr := filgerfs.ResolveSafePath(m.RootPath, matchedRel, m.FollowSymlinks)
 		if serr != nil {
 			writeError(w, mapFSError(serr), serr.Error())
 			return

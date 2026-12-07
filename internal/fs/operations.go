@@ -208,20 +208,81 @@ func ListDir(mountRoot, virtualPath string, followSymlinks, showHidden bool, sor
 		return nil, "", err
 	}
 
-	// Build lowercase lookup of sidecar subtitles (.srt/.vtt/.ass/.ssa) in this folder.
+	// Build lowercase lookup of sidecar subtitles (.srt/.vtt/.ass/.ssa) in this folder and immediate subfolders.
 	subtitleBases := make(map[string]struct{})
+	hasDedicatedSubfolderTrack := false
+	videoCount := 0
+	recordSubName := func(n string) {
+		ext := strings.ToLower(filepath.Ext(n))
+		if ext != ".srt" && ext != ".vtt" && ext != ".ass" && ext != ".ssa" {
+			return
+		}
+		base := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n)))
+		subtitleBases[base] = struct{}{}
+		// Also support language suffix like Movie.id.ass, Movie.en.srt, or Movie.subindo.ass
+		if dot := strings.LastIndexByte(base, '.'); dot > 0 && len(base)-dot <= 16 {
+			subtitleBases[base[:dot]] = struct{}{}
+		}
+		if sep := strings.LastIndexAny(base, "_- "); sep > 0 && len(base)-sep <= 16 {
+			subtitleBases[strings.TrimSpace(base[:sep])] = struct{}{}
+		}
+	}
+	isSubDir := func(name string) bool {
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "subs", "subtitles", "sub", "subtitle", "cc", "captions", "tracks",
+			"subindo", "sub indo", "sub_indo", "sub-indo", "subtitle indo", "subtitles indo":
+			return true
+		default:
+			return false
+		}
+	}
+	scannedSubdirs := 0
 	for _, de := range dirEntries {
-		if de.IsDir() {
+		n := de.Name()
+		if !de.IsDir() {
+			ext := strings.ToLower(filepath.Ext(n))
+			if DetectCategory(false, ext, DetectMime(n, false)) == "video" {
+				videoCount++
+			}
+			recordSubName(n)
 			continue
 		}
-		n := de.Name()
-		ext := strings.ToLower(filepath.Ext(n))
-		if ext == ".srt" || ext == ".vtt" || ext == ".ass" || ext == ".ssa" {
-			base := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n)))
-			subtitleBases[base] = struct{}{}
-			// Also support language suffix like Movie.id.ass, Movie.en.srt, or Movie.subindo.ass
-			if dot := strings.LastIndexByte(base, '.'); dot > 0 && len(base)-dot <= 12 {
-				subtitleBases[base[:dot]] = struct{}{}
+		if strings.HasPrefix(n, ".") || strings.EqualFold(n, TrashDirName) || scannedSubdirs >= 24 {
+			continue
+		}
+		scannedSubdirs++
+		subEntries, serr := os.ReadDir(filepath.Join(absDir, n))
+		if serr != nil {
+			continue
+		}
+		recognized := isSubDir(n)
+		for idx, se := range subEntries {
+			if idx >= 150 {
+				break
+			}
+			if se.IsDir() {
+				if recognized {
+					// Subs/<videoStem>/* -> mark videoStem as having subtitles if folder contains any subtitle file.
+					if nested, nerr := os.ReadDir(filepath.Join(absDir, n, se.Name())); nerr == nil {
+						for _, ne := range nested {
+							if !ne.IsDir() {
+								neExt := strings.ToLower(filepath.Ext(ne.Name()))
+								if neExt == ".srt" || neExt == ".vtt" || neExt == ".ass" || neExt == ".ssa" {
+									subtitleBases[strings.ToLower(se.Name())] = struct{}{}
+									break
+								}
+							}
+						}
+					}
+				}
+				continue
+			}
+			recordSubName(se.Name())
+			if recognized {
+				seExt := strings.ToLower(filepath.Ext(se.Name()))
+				if seExt == ".srt" || seExt == ".vtt" || seExt == ".ass" || seExt == ".ssa" {
+					hasDedicatedSubfolderTrack = true
+				}
 			}
 		}
 	}
@@ -290,7 +351,7 @@ func ListDir(mountRoot, virtualPath string, followSymlinks, showHidden bool, sor
 		}
 		if cat == "video" {
 			base := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
-			if _, ok := subtitleBases[base]; ok {
+			if _, ok := subtitleBases[base]; ok || (videoCount == 1 && hasDedicatedSubfolderTrack) {
 				fe.HasSubtitle = true
 			}
 		}

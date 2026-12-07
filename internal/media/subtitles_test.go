@@ -88,3 +88,54 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\p1}m 0 0 l 100 0 100 100 0 1
 		t.Fatalf("UTF-16LE decode failed: %q", decoded)
 	}
 }
+
+func TestDiscoverSubfolderSubtitles(t *testing.T) {
+	// Case 1: Multi-video folder with Subs/, custom subfolder, and per-video Subs/<stem>/ nested folder.
+	multiDir := t.TempDir()
+	ep1 := filepath.Join(multiDir, "Episode_01.mkv")
+	ep2 := filepath.Join(multiDir, "Episode_02.mkv")
+	_ = os.WriteFile(ep1, []byte("v1"), 0o644)
+	_ = os.WriteFile(ep2, []byte("v2"), 0o644)
+
+	_ = os.MkdirAll(filepath.Join(multiDir, "Subs", "Episode_01"), 0o755)
+	_ = os.MkdirAll(filepath.Join(multiDir, "Subs", "Episode_02"), 0o755)
+	_ = os.MkdirAll(filepath.Join(multiDir, "Sub Indo"), 0o755)
+
+	_ = os.WriteFile(filepath.Join(multiDir, "Subs", "Episode_01.en.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nHi\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(multiDir, "Subs", "Episode_02.en.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nEp2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(multiDir, "Subs", "Unrelated.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nNope\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(multiDir, "Subs", "Episode_01", "2_Indonesian.ass"), []byte("[Script Info]\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(multiDir, "Subs", "Episode_02", "2_Indonesian.ass"), []byte("[Script Info]\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(multiDir, "Sub Indo", "Episode_01.ass"), []byte("[Script Info]\n"), 0o644)
+
+	tracks := DiscoverSidecarSubtitles(ep1, "/Anime/Episode_01.mkv")
+	if len(tracks) != 3 {
+		t.Fatalf("expected 3 subfolder tracks for Episode_01, got %d: %+v", len(tracks), tracks)
+	}
+	rels := map[string]SubtitleTrack{}
+	for _, tr := range tracks {
+		rels[tr.RelPath] = tr
+	}
+	if _, ok := rels["/Anime/Subs/Episode_01.en.srt"]; !ok {
+		t.Errorf("missing Subs/Episode_01.en.srt in %+v", tracks)
+	}
+	if tr, ok := rels["/Anime/Subs/Episode_01/2_Indonesian.ass"]; !ok || tr.Lang != "id" || !strings.Contains(tr.Label, "Indonesian") {
+		t.Errorf("missing or mislabeled per-video nested track: %+v", tr)
+	}
+	if _, ok := rels["/Anime/Sub Indo/Episode_01.ass"]; !ok {
+		t.Errorf("missing Sub Indo/Episode_01.ass in %+v", tracks)
+	}
+
+	// Case 2: Single-video folder with Subs/2_English.srt & Subs/3_Indonesian.ass (filenames don't repeat movie title).
+	movieDir := t.TempDir()
+	moviePath := filepath.Join(movieDir, "Inception.2010.1080p.mp4")
+	_ = os.WriteFile(moviePath, []byte("mp4"), 0o644)
+	_ = os.MkdirAll(filepath.Join(movieDir, "Subs"), 0o755)
+	_ = os.WriteFile(filepath.Join(movieDir, "Subs", "2_English.srt"), []byte("WEBVTT\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(movieDir, "Subs", "3_Indonesian.ass"), []byte("[Script Info]\n"), 0o644)
+
+	movieTracks := DiscoverSidecarSubtitles(moviePath, "/Movies/Inception/Inception.2010.1080p.mp4")
+	if len(movieTracks) != 2 {
+		t.Fatalf("expected 2 tracks in single-video Subs folder, got %d: %+v", len(movieTracks), movieTracks)
+	}
+}
