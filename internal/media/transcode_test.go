@@ -20,10 +20,28 @@ func TestQualityLadderNoUpscaling(t *testing.T) {
 		t.Fatalf("unexpected 1080p ladder: %+v", q1080)
 	}
 
-	// 1080p MKV (H.264) -> Original (Smart Remux) + 720p, 480p, 360p
+	// 1080p MKV (H.264) -> Original (Direct Play) default + Original (Smart Remux) + 720p, 480p, 360p
 	qMKV := ComputeQualityLadder(1080, 4800, false, true, true)
-	if qMKV[0].Mode != "remux" {
-		t.Fatalf("expected Smart Remux for H.264 MKV, got %+v", qMKV[0])
+	if len(qMKV) != 5 {
+		t.Fatalf("expected 5 qualities for 1080p H.264 MKV, got %d: %+v", len(qMKV), qMKV)
+	}
+	if qMKV[0].ID != "original" || qMKV[0].Mode != "direct" {
+		t.Fatalf("expected Direct Play default for MKV, got %+v", qMKV[0])
+	}
+	if qMKV[1].ID != "remux" || qMKV[1].Mode != "remux" {
+		t.Fatalf("expected Smart Remux second option for H.264 MKV, got %+v", qMKV[1])
+	}
+
+	// 1080p HEVC MKV -> Original (Direct Play) default + Original (HLS Transcode) + 720p, 480p, 360p
+	qHEVC := ComputeQualityLadder(1080, 5200, false, false, true)
+	if len(qHEVC) != 5 || qHEVC[0].Mode != "direct" || qHEVC[1].ID != "transcode" || qHEVC[1].Mode != "transcode" {
+		t.Fatalf("expected Direct Play default + HLS Transcode fallback for HEVC, got %+v", qHEVC)
+	}
+
+	// 360p AVI -> Original (Direct Play) + Original (HLS Transcode) fallback even when <= 360p
+	q360AVI := ComputeQualityLadder(360, 800, false, false, true)
+	if len(q360AVI) != 2 || q360AVI[0].Mode != "direct" || q360AVI[1].ID != "transcode" {
+		t.Fatalf("expected Direct Play + HLS Transcode for 360p AVI, got %+v", q360AVI)
 	}
 
 	// 480p -> Original + 360p only

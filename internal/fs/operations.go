@@ -163,6 +163,14 @@ func DetectMime(name string, isDir bool) string {
 		return "video/quicktime"
 	case ".avi":
 		return "video/x-msvideo"
+	case ".flv":
+		return "video/x-flv"
+	case ".wmv":
+		return "video/x-ms-wmv"
+	case ".m2ts", ".mts":
+		return "video/mp2t"
+	case ".ogv":
+		return "video/ogg"
 	case ".srt":
 		return "application/x-subrip"
 	case ".vtt":

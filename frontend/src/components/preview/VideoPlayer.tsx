@@ -26,6 +26,16 @@ interface VideoPlayerProps {
   publicShareToken?: string;
 }
 
+const SMART_AUTO_STORAGE_KEY = 'filger_video_smart_auto';
+
+function loadSmartAutoPref(): boolean {
+  try {
+    return window.localStorage.getItem(SMART_AUTO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function detectSmartInitialQuality(info: VideoInfo): string {
   const qualities = info.qualities;
   const first = qualities[0];
@@ -78,10 +88,23 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   const [rawUrl, setRawUrl] = useState('');
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fallbackNotice, setFallbackNotice] = useState('');
 
   const [selectedQuality, setSelectedQuality] = useState<string>('original');
-  const [smartAuto, setSmartAuto] = useState<boolean>(true);
+  const [smartAuto, setSmartAuto] = useState<boolean>(loadSmartAutoPref);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+
+  const toggleSmartAuto = useCallback(() => {
+    setSmartAuto((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SMART_AUTO_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const [activeSubId, setActiveSubId] = useState<string>('off');
   const [subMenuOpen, setSubMenuOpen] = useState(false);
@@ -99,6 +122,19 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   const [controlsVisible, setControlsVisible] = useState(true);
   const [switchingQuality, setSwitchingQuality] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
+  const directFallbackTriedRef = useRef('');
+  const fallbackTimerRef = useRef<number | null>(null);
+
+  const showFallbackNotice = useCallback((msg: string) => {
+    setFallbackNotice(msg);
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+    }
+    fallbackTimerRef.current = window.setTimeout(() => {
+      setFallbackNotice('');
+      fallbackTimerRef.current = null;
+    }, 7000);
+  }, []);
 
   // Hover / Touch Scrubber Preview State
   const [hoverState, setHoverState] = useState<{
@@ -113,6 +149,8 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     let active = true;
     setLoadingInfo(true);
     setErrorMsg('');
+    setFallbackNotice('');
+    directFallbackTriedRef.current = '';
 
     const fetcher = publicShareToken
       ? api.publicShareVideoInfo(publicShareToken, filePath)
@@ -126,7 +164,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         setRawUrl(res.rawUrl);
         setDuration(res.video.duration || 0);
 
-        const initialQ = smartAuto ? detectSmartInitialQuality(res.video) : res.video.qualities[0]?.id || 'original';
+        const directOpt = res.video.qualities.find((q) => q.mode === 'direct');
+        const initialQ = smartAuto
+          ? detectSmartInitialQuality(res.video)
+          : directOpt?.id || res.video.qualities[0]?.id || 'original';
         setSelectedQuality(initialQ);
 
         if (res.video.subtitles.length > 0) {
@@ -204,6 +245,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       const video = videoRef.current;
       if (!video) return;
 
+      setErrorMsg('');
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -272,10 +314,12 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = playlistUrl;
+        video.load();
         video.addEventListener('loadedmetadata', restorePosition, { once: true });
       } else {
         // Fallback to raw direct stream
         video.src = rawUrl;
+        video.load();
         video.addEventListener('loadedmetadata', restorePosition, { once: true });
       }
     },
@@ -293,6 +337,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
   useEffect(() => {
     return () => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -313,11 +361,58 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     const video = videoRef.current;
     const savedTime = video ? video.currentTime : currentTime;
     const wasPlaying = video ? !video.paused : playing;
+    setErrorMsg('');
+    setFallbackNotice('');
     setSwitchingQuality(true);
     setSelectedQuality(opt.id);
     setQualityMenuOpen(false);
     attachSource(opt, savedTime, wasPlaying, prevQ);
   };
+
+  // Automatic fallback if browser natively rejects Direct Play container/codec
+  const handleVideoError = useCallback(
+    (e: React.SyntheticEvent<HTMLVideoElement>) => {
+      const video = e.currentTarget;
+      const errCode = video.error?.code;
+      if (!errCode || errCode === 1) return; // MEDIA_ERR_ABORTED
+      if (!info || activeQualityObj?.mode !== 'direct') return;
+
+      if (errCode === 2) {
+        setSwitchingQuality(false);
+        setErrorMsg('Network error while streaming video.');
+        return;
+      }
+
+      // MEDIA_ERR_DECODE (3) or MEDIA_ERR_SRC_NOT_SUPPORTED (4)
+      const fallbackOpt =
+        info.qualities.find((q) => q.id === 'remux' || q.id === 'transcode') ||
+        info.qualities.find((q) => q.mode !== 'direct');
+
+      if (fallbackOpt && directFallbackTriedRef.current !== info.key) {
+        directFallbackTriedRef.current = info.key;
+        const savedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        setSwitchingQuality(true);
+        setSelectedQuality(fallbackOpt.id);
+        showFallbackNotice(
+          `Direct Play unsupported by browser for this format — switched to ${
+            fallbackOpt.mode === 'remux' ? 'Smart Remux' : 'HLS Transcode'
+          }.`,
+        );
+        attachSource(fallbackOpt, savedTime, true);
+        return;
+      }
+
+      setSwitchingQuality(false);
+      if (fallbackOpt) {
+        setErrorMsg('This browser cannot Direct Play this format; switch to Smart Remux or HLS in Quality settings.');
+      } else {
+        setErrorMsg(
+          `This browser cannot Direct Play this video format${info.container ? ` (${info.container})` : ''}. Install FFmpeg on the server or download the file to play locally.`,
+        );
+      }
+    },
+    [info, activeQualityObj, attachSource, showFallbackNotice],
+  );
 
   const activeSubtitle = useMemo(
     () => info?.subtitles.find((s) => s.id === activeSubId) || null,
@@ -616,11 +711,35 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
   const badgeText = useMemo(() => {
     if (!activeQualityObj) return 'Loading...';
-    if (activeQualityObj.mode === 'direct') return `Direct Play • ${activeQualityObj.height || ''}p`.replace(' • p', '');
-    if (activeQualityObj.mode === 'remux') return `Smart Remux • ${activeQualityObj.height}p • 0% Video CPU`;
+    if (activeQualityObj.mode === 'direct') {
+      return activeQualityObj.height > 0 ? `Direct Play • ${activeQualityObj.height}p` : 'Direct Play';
+    }
+    if (activeQualityObj.mode === 'remux') {
+      const res = activeQualityObj.height > 0 ? ` • ${activeQualityObj.height}p` : '';
+      return `Smart Remux${res} • 0% Video CPU`;
+    }
+    const tierLabel =
+      activeQualityObj.id === 'transcode' || activeQualityObj.id === 'original'
+        ? activeQualityObj.height > 0
+          ? `${activeQualityObj.height}p`
+          : 'Original'
+        : activeQualityObj.id;
     const enc = info?.activeEncoder && info.activeEncoder !== 'libx264' ? ` • ${info.activeEncoder.toUpperCase()}` : '';
-    return `HLS Transcode • ${activeQualityObj.id}${enc}`;
+    return `HLS Transcode • ${tierLabel}${enc}`;
   }, [activeQualityObj, info]);
+
+  const qualityButtonLabel = useMemo(() => {
+    if (selectedQuality === 'original') {
+      return info?.height ? `${info.height}p` : 'Direct';
+    }
+    if (selectedQuality === 'remux') {
+      return info?.height ? `${info.height}p Remux` : 'Remux';
+    }
+    if (selectedQuality === 'transcode') {
+      return info?.height ? `${info.height}p HLS` : 'HLS';
+    }
+    return selectedQuality;
+  }, [selectedQuality, info]);
 
   const hudVisible = !isFullscreen || controlsVisible || !playing || qualityMenuOpen || subMenuOpen || !!hoverState;
 
@@ -654,8 +773,18 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/40 text-purple-200 text-[11px] font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+              activeQualityObj?.mode === 'direct'
+                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-200'
+                : 'bg-purple-500/15 border border-purple-500/40 text-purple-200'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                activeQualityObj?.mode === 'direct' ? 'bg-emerald-400' : 'bg-purple-400'
+              }`}
+            />
             {badgeText}
           </span>
           {info && info.subtitles.length > 0 && (
@@ -689,6 +818,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               if (isFullscreen) bumpControlsVisibility();
             }}
             onDoubleClick={toggleFullscreen}
+            onError={handleVideoError}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => {
@@ -738,6 +868,16 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           </div>
         )}
 
+        {fallbackNotice && !errorMsg && (
+          <button
+            type="button"
+            onClick={() => setFallbackNotice('')}
+            className="absolute inset-x-6 top-6 z-20 rounded-xl bg-amber-950/90 border border-amber-500/45 px-4 py-2.5 text-xs text-amber-200 text-center hover:bg-amber-950 transition-colors"
+          >
+            {fallbackNotice}
+          </button>
+        )}
+
         {errorMsg && (
           <div className="absolute inset-x-6 top-6 rounded-xl bg-rose-950/90 border border-rose-500/50 px-4 py-3 text-xs text-rose-200 text-center">
             {errorMsg}
@@ -781,6 +921,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                 );
               })}
             </div>
+            {activeQualityObj?.mode === 'direct' && !info.directPlayable && info.transcodeAvailable && (
+              <p className="px-2 pt-2 text-[10px] text-slate-400">
+                Direct Play active (0% VPS CPU). Switch to Smart Remux / HLS if audio or video has issues.
+              </p>
+            )}
             {!info.transcodeAvailable && (
               <p className="px-2 pt-2 text-[10px] text-amber-300/90">
                 Install FFmpeg on host to enable 720p / 480p / 360p downscaling.
@@ -789,7 +934,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             <div className="mt-2 pt-2 border-t border-[#232B3E] flex items-center justify-between px-2">
               <span className="text-[11px] font-semibold text-slate-300">Smart Auto Quality (Mobile)</span>
               <button
-                onClick={() => setSmartAuto((v) => !v)}
+                onClick={toggleSmartAuto}
                 className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
                   smartAuto ? 'bg-blue-600 justify-end' : 'bg-slate-700 justify-start'
                 }`}
@@ -1093,11 +1238,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               }`}
             >
               <Settings className="w-3.5 h-3.5 text-blue-400" />
-              {selectedQuality === 'original'
-                ? info?.height
-                  ? `${info.height}p`
-                  : 'Original'
-                : selectedQuality}
+              {qualityButtonLabel}
             </button>
 
             <button
@@ -1155,6 +1296,22 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               </button>
             );
           })}
+          {activeQualityObj?.mode === 'direct' && !info.directPlayable && info.transcodeAvailable && (
+            <p className="px-1 pt-0.5 text-[10px] text-slate-400">
+              Direct Play active (0% VPS CPU). Switch to Smart Remux / HLS if audio or video has issues.
+            </p>
+          )}
+          <div className="pt-2 border-t border-[#232B3E] flex items-center justify-between px-1">
+            <span className="text-[11px] font-semibold text-slate-300">Smart Auto Quality (Mobile)</span>
+            <button
+              onClick={toggleSmartAuto}
+              className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                smartAuto ? 'bg-blue-600 justify-end' : 'bg-slate-700 justify-start'
+              }`}
+            >
+              <span className="w-4 h-4 rounded-full bg-white" />
+            </button>
+          </div>
         </div>
       )}
     </div>

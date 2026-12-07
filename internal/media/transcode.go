@@ -189,35 +189,52 @@ func (e *Engine) keyLock(k string) *sync.Mutex {
 	return lk
 }
 
-// ComputeQualityLadder returns Original + strictly lower resolution tiers (never upscaling).
+// ComputeQualityLadder always returns Original (Direct Play) first so every video defaults
+// to zero-CPU HTTP Range streaming, followed by Smart Remux / Original HLS (when the format
+// may need container/audio compatibility) and strictly lower resolution tiers (never upscaling).
 func ComputeQualityLadder(srcHeight, srcBitrateKbps int, directPlayable, remuxable, transcodeAvailable bool) []QualityOption {
-	origMode := "direct"
-	origSuffix := "Direct Play"
-	if !directPlayable {
-		if remuxable && transcodeAvailable {
-			origMode = "remux"
-			origSuffix = "Smart Remux"
-		} else if transcodeAvailable {
-			origMode = "transcode"
-			origSuffix = "Transcode"
-		}
-	}
-	origLabel := fmt.Sprintf("Original (%s)", origSuffix)
+	origLabel := "Original (Direct Play)"
 	if srcHeight > 0 {
-		origLabel = fmt.Sprintf("Original (%dp • %s)", srcHeight, origSuffix)
+		origLabel = fmt.Sprintf("Original (%dp • Direct Play)", srcHeight)
 	}
 
 	opts := []QualityOption{
 		{
 			ID:          "original",
 			Label:       origLabel,
-			Mode:        origMode,
+			Mode:        "direct",
 			Height:      srcHeight,
 			BitrateKbps: srcBitrateKbps,
 		},
 	}
 
-	if !transcodeAvailable || srcHeight <= 360 {
+	if !transcodeAvailable {
+		return opts
+	}
+
+	if !directPlayable {
+		fallbackID := "transcode"
+		fallbackMode := "transcode"
+		fallbackSuffix := "HLS Transcode"
+		if remuxable {
+			fallbackID = "remux"
+			fallbackMode = "remux"
+			fallbackSuffix = "Smart Remux"
+		}
+		fallbackLabel := fmt.Sprintf("Original (%s)", fallbackSuffix)
+		if srcHeight > 0 {
+			fallbackLabel = fmt.Sprintf("Original (%dp • %s)", srcHeight, fallbackSuffix)
+		}
+		opts = append(opts, QualityOption{
+			ID:          fallbackID,
+			Label:       fallbackLabel,
+			Mode:        fallbackMode,
+			Height:      srcHeight,
+			BitrateKbps: srcBitrateKbps,
+		})
+	}
+
+	if srcHeight <= 360 {
 		return opts
 	}
 
@@ -653,7 +670,7 @@ func (e *Engine) buildFFmpegHLSArgs(absPath string, info *VideoInfo, quality str
 		"-y",
 	}
 
-	isRemux := quality == "original" && info.Remuxable
+	isRemux := (quality == "remux" || quality == "original") && info.Remuxable
 	if !isRemux && e.activeEncoder == "h264_vaapi" {
 		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
 	}
@@ -677,7 +694,7 @@ func (e *Engine) buildFFmpegHLSArgs(absPath string, info *VideoInfo, quality str
 		tier := findTier(quality)
 		height := tier.height
 		bitrate := tier.bitrateKbps
-		if quality == "original" {
+		if quality == "original" || quality == "transcode" || quality == "remux" {
 			height = info.Height
 			if height <= 0 {
 				height = 1080
@@ -919,7 +936,7 @@ func isRemuxableH264(vcodec string) bool {
 
 func isValidQualityID(q string) bool {
 	switch q {
-	case "original", "1080p", "720p", "480p", "360p":
+	case "original", "remux", "transcode", "1080p", "720p", "480p", "360p":
 		return true
 	default:
 		return false
