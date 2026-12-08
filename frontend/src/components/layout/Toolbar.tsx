@@ -11,12 +11,11 @@ import {
   Folder,
   FolderPlus,
   Grid2X2,
-  Info,
-  Link2,
   List,
   LogOut,
   Menu,
   Moon,
+  PanelRight,
   Plus,
   Search,
   Shield,
@@ -128,49 +127,55 @@ export function Toolbar({
         }}
       />
 
-      {/* Top Header Bar (Desktop + Mobile responsive) */}
-      <header className="h-14 shrink-0 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] px-3 md:px-4 flex items-center justify-between gap-2.5 z-30">
-        {/* Left: Mobile Menu + Desktop Brand & Nav Arrows */}
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            onClick={() => setMobileDrawerOpen(true)}
-            className="md:hidden p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-            aria-label="Open menu"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-
-          {/* Desktop brand */}
+      {/* Compact 44px Unified Topbar */}
+      <header className="h-11 shrink-0 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between z-30 select-none">
+        {/* Left: Brand Column (aligned to 220px sidebar on desktop) + Nav Controls */}
+        <div className="flex items-center min-w-0 h-full">
+          {/* Desktop Brand Slot — exact 220px width with vertical divider */}
           <div
             onClick={() => {
               if (currentMount) navigate(currentMount, '/');
             }}
-            className="hidden md:flex items-center gap-2.5 pr-2 cursor-pointer shrink-0"
+            className="hidden md:flex items-center gap-2 w-[220px] shrink-0 h-full px-3.5 border-r border-[var(--border-subtle)] cursor-pointer hover:bg-[var(--bg-hover)]/40 transition-colors"
           >
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-500 flex items-center justify-center shadow-sm">
-              <Folder className="w-3.5 h-3.5 text-white fill-white" />
+            <div className="w-6 h-6 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--accent-border)] flex items-center justify-center shrink-0">
+              <span className="font-mono-code text-[11px] font-bold text-[var(--accent)] leading-none">F/</span>
             </div>
-            <span className="font-bold text-sm tracking-tight text-[var(--text-primary)]">Filger</span>
+            <span className="font-semibold text-[13px] tracking-tight text-[var(--text-primary)]">Filger</span>
+            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-hover)] border border-[var(--border-subtle)] font-mono-code text-[9px] text-[var(--text-muted)] leading-none">
+              v2
+            </span>
           </div>
 
-          {/* Mobile Title */}
-          <div className="md:hidden min-w-0">
-            <div className="text-sm font-bold text-[var(--text-primary)] truncate">{currentTitle}</div>
-            {activeSection === 'files' && currentMountObj && (
-              <div className="text-[10px] text-[var(--text-muted)] truncate">
-                {currentMountObj.name}
-                {segments.length > 1 ? ` / ${segments.slice(0, -1).join(' / ')}` : ''}
+          {/* Mobile Menu + Title */}
+          <div className="flex md:hidden items-center gap-2 pl-2.5 min-w-0">
+            <button
+              onClick={() => setMobileDrawerOpen(true)}
+              className="w-7 h-7 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0"
+              aria-label="Open menu"
+            >
+              <Menu className="w-3.5 h-3.5" />
+            </button>
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate leading-tight">
+                {currentTitle}
               </div>
-            )}
+              {activeSection === 'files' && currentMountObj && (
+                <div className="text-[10px] font-mono-code text-[var(--text-muted)] truncate leading-tight">
+                  {currentMountObj.name}
+                  {segments.length > 1 ? ` / ${segments.slice(0, -1).join(' / ')}` : ''}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Desktop Back / Forward / Up */}
-          <div className="hidden md:flex items-center gap-1">
+          <div className="hidden md:flex items-center gap-1 pl-3 pr-2 shrink-0">
             <button
               onClick={goBack}
               disabled={historyIndex <= 0}
               title="Back"
-              className="p-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center disabled:opacity-30 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
@@ -178,7 +183,7 @@ export function Toolbar({
               onClick={goForward}
               disabled={historyIndex >= history.length - 1}
               title="Forward"
-              className="p-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center disabled:opacity-30 transition-colors"
             >
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -186,7 +191,7 @@ export function Toolbar({
               onClick={goUp}
               disabled={activeSection !== 'files' || currentPath === '/'}
               title="Up one folder (Backspace)"
-              className="p-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center disabled:opacity-30 transition-colors"
             >
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
@@ -194,7 +199,7 @@ export function Toolbar({
         </div>
 
         {/* Center-Left: Interactive Desktop Breadcrumb Bar */}
-        <div className="hidden md:flex flex-1 min-w-0 max-w-xl">
+        <div className="hidden md:flex flex-1 min-w-0 max-w-xl pr-2">
           {editingPath ? (
             <form onSubmit={commitPath} className="w-full">
               <input
@@ -202,7 +207,7 @@ export function Toolbar({
                 value={pathInput}
                 onChange={(e) => setPathInput(e.target.value)}
                 onBlur={() => setEditingPath(false)}
-                className="w-full h-8.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-blue-500 text-xs font-mono-code text-[var(--text-primary)] focus:outline-none"
+                className="w-full h-7 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--accent)] text-[11.5px] font-mono-code text-[var(--text-primary)] focus:outline-none"
               />
             </form>
           ) : (
@@ -213,14 +218,20 @@ export function Toolbar({
                   setEditingPath(true);
                 }
               }}
-              className="w-full h-8.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] flex items-center gap-1.5 text-xs overflow-x-auto cursor-text"
+              className="w-full h-7 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] flex items-center gap-1 text-[11.5px] overflow-x-auto cursor-text transition-colors"
             >
               {activeSection === 'downloads' ? (
-                <span className="font-semibold text-[var(--text-primary)]">Remote Downloads</span>
+                <span className="font-medium text-[var(--text-primary)]">
+                  <span className="text-[var(--text-muted)] font-normal">Workspace / </span>Remote Downloads
+                </span>
               ) : activeSection === 'trash' ? (
-                <span className="font-semibold text-[var(--text-primary)]">Recycle Bin</span>
+                <span className="font-medium text-[var(--text-primary)]">
+                  <span className="text-[var(--text-muted)] font-normal">Workspace / </span>Recycle Bin
+                </span>
               ) : activeSection === 'shares' ? (
-                <span className="font-semibold text-[var(--text-primary)]">Shared Links</span>
+                <span className="font-medium text-[var(--text-primary)]">
+                  <span className="text-[var(--text-muted)] font-normal">Workspace / </span>Shared Links
+                </span>
               ) : (
                 <>
                   <button
@@ -228,7 +239,7 @@ export function Toolbar({
                       e.stopPropagation();
                       if (currentMount) navigate(currentMount, '/');
                     }}
-                    className={`shrink-0 hover:text-blue-400 transition-colors ${
+                    className={`shrink-0 hover:text-[var(--accent)] transition-colors ${
                       segments.length === 0
                         ? 'font-semibold text-[var(--text-primary)]'
                         : 'font-medium text-[var(--text-secondary)]'
@@ -240,14 +251,14 @@ export function Toolbar({
                     const target = '/' + segments.slice(0, idx + 1).join('/');
                     const isLast = idx === segments.length - 1;
                     return (
-                      <div key={target} className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[var(--text-muted)]">/</span>
+                      <div key={target} className="flex items-center gap-1 shrink-0">
+                        <span className="text-[var(--text-muted)] font-mono-code text-[11px]">/</span>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             if (currentMount) navigate(currentMount, target);
                           }}
-                          className={`hover:text-blue-400 transition-colors ${
+                          className={`hover:text-[var(--accent)] transition-colors ${
                             isLast
                               ? 'font-semibold text-[var(--text-primary)]'
                               : 'font-medium text-[var(--text-secondary)]'
@@ -264,57 +275,66 @@ export function Toolbar({
           )}
         </div>
 
-        {/* Center-Right: Search trigger (Desktop) */}
-        <button
-          onClick={onOpenSearch}
-          className="hidden lg:flex items-center justify-between gap-4 w-56 h-8.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-muted)] transition-colors"
-        >
-          <span className="flex items-center gap-2">
+        {/* Right Controls Cluster */}
+        <div className="flex items-center gap-1.5 pr-2.5 md:pr-3 shrink-0">
+          {/* Medium-screen compact Search Icon trigger */}
+          <button
+            onClick={onOpenSearch}
+            title="Search files (Ctrl+K)"
+            className="hidden md:flex lg:hidden w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-shell)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] items-center justify-center transition-colors"
+          >
             <Search className="w-3.5 h-3.5" />
-            Search files...
-          </span>
-          <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[10px] font-mono-code">
-            Ctrl K
-          </kbd>
-        </button>
+          </button>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* View mode switcher */}
-          <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)]">
+          {/* Desktop Search Trigger */}
+          <button
+            onClick={onOpenSearch}
+            className="hidden lg:flex items-center justify-between gap-3 w-48 xl:w-52 h-7 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--text-muted)] transition-colors"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Search className="w-3 h-3 shrink-0" />
+              <span className="truncate">Search files...</span>
+            </span>
+            <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[9.5px] font-mono-code text-[var(--text-secondary)] leading-none shrink-0">
+              ⌘K
+            </kbd>
+          </button>
+
+          {/* Segmented List / Grid Switcher */}
+          <div className="flex items-center p-0.5 h-7 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)]">
             <button
               onClick={() => setViewMode('list')}
               title="Details List View"
-              className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${
+              className={`h-full px-2 rounded-[4px] text-[11px] font-medium flex items-center gap-1 transition-colors ${
                 viewMode === 'list'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-strong)]/60'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent'
               }`}
             >
-              <List className="w-3.5 h-3.5" />
+              <List className="w-3 h-3" />
               <span className="hidden sm:inline">List</span>
             </button>
             <button
               onClick={() => setViewMode('grid')}
               title="Media Grid View"
-              className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${
+              className={`h-full px-2 rounded-[4px] text-[11px] font-medium flex items-center gap-1 transition-colors ${
                 viewMode === 'grid'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-strong)]/60'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent'
               }`}
             >
-              <Grid2X2 className="w-3.5 h-3.5" />
+              <Grid2X2 className="w-3 h-3" />
               <span className="hidden sm:inline">Grid</span>
             </button>
           </div>
 
-          {/* Desktop New + Upload buttons */}
+          {/* Write Actions: New, Download URL, Upload */}
           {activeSection === 'files' && permissions.write && (
             <>
               <div className="relative hidden md:block">
                 <button
                   onClick={() => setNewMenuOpen((v) => !v)}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5"
+                  className="h-7 px-2.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[11.5px] font-medium text-[var(--text-primary)] flex items-center gap-1 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   New
@@ -322,13 +342,13 @@ export function Toolbar({
                 {newMenuOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setNewMenuOpen(false)} />
-                    <div className="absolute right-0 mt-1.5 w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-1.5 z-50">
+                    <div className="absolute right-0 mt-1.5 w-44 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-1 z-50">
                       <button
                         onClick={() => {
                           setNewMenuOpen(false);
                           onNewFolder();
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        className="w-full h-7 flex items-center gap-2 px-2 rounded-[5px] text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                       >
                         <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
                         New Folder
@@ -338,7 +358,7 @@ export function Toolbar({
                           setNewMenuOpen(false);
                           onNewFile();
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        className="w-full h-7 flex items-center gap-2 px-2 rounded-[5px] text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                       >
                         <FilePlus className="w-3.5 h-3.5 text-sky-400" />
                         New Text File
@@ -349,9 +369,9 @@ export function Toolbar({
                           setNewMenuOpen(false);
                           folderInputRef.current?.click();
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        className="w-full h-7 flex items-center gap-2 px-2 rounded-[5px] text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                       >
-                        <Upload className="w-3.5 h-3.5 text-blue-400" />
+                        <Upload className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                         Upload Folder...
                       </button>
                       <button
@@ -359,9 +379,9 @@ export function Toolbar({
                           setNewMenuOpen(false);
                           onOpenDownloadModal();
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        className="w-full h-7 flex items-center gap-2 px-2 rounded-[5px] text-[11.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
                       >
-                        <DownloadCloud className="w-3.5 h-3.5 text-emerald-400" />
+                        <DownloadCloud className="w-3.5 h-3.5" />
                         Download URL...
                       </button>
                     </div>
@@ -369,28 +389,31 @@ export function Toolbar({
                 )}
               </div>
 
-              {/* Mobile quick Download URL button */}
+              {/* Mobile Quick Download URL */}
               <button
                 onClick={onOpenDownloadModal}
                 title="Download from URL into current folder"
                 aria-label="Download from URL"
-                className="md:hidden p-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 text-blue-400 hover:bg-blue-500/25"
+                className="md:hidden h-7 px-2 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center gap-1 text-[10.5px] font-mono-code font-semibold"
               >
-                <DownloadCloud className="w-3.5 h-3.5" />
+                <DownloadCloud className="w-3 h-3" />
+                <span>URL</span>
               </button>
 
+              {/* Desktop Download URL (Neon Mint Signal) */}
               <button
                 onClick={onOpenDownloadModal}
                 title="Download remote URL directly into this folder"
-                className="hidden md:flex h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] items-center gap-1.5 transition-colors"
+                className="hidden md:flex h-7 px-2.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] hover:brightness-110 text-[11.5px] font-medium text-[var(--accent)] items-center gap-1.5 transition-all"
               >
-                <DownloadCloud className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden xl:inline">Download URL</span>
+                <DownloadCloud className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">URL</span>
               </button>
 
+              {/* Desktop Primary Upload CTA (Vercel Inverted Stark Contrast) */}
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="hidden md:flex h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold items-center gap-1.5 shadow-sm transition-colors"
+                className="hidden md:flex h-7 px-2.5 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[11.5px] font-semibold items-center gap-1.5 transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Upload
@@ -398,42 +421,49 @@ export function Toolbar({
             </>
           )}
 
-          {/* Hidden files toggle (desktop) */}
+          {/* Subtle Divider */}
+          <div className="hidden xl:block w-px h-4 bg-[var(--border-subtle)] mx-0.5" />
+
+          {/* Hidden Files Toggle */}
           <button
             onClick={toggleHidden}
-            title={showHidden ? 'Hide hidden dotfiles' : 'Show hidden dotfiles'}
-            className="hidden xl:flex p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            title={showHidden ? 'Hide dotfiles' : 'Show dotfiles'}
+            className={`hidden xl:flex w-7 h-7 rounded-md border items-center justify-center transition-colors ${
+              showHidden
+                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
           >
-            {showHidden ? <Eye className="w-3.5 h-3.5 text-blue-400" /> : <EyeOff className="w-3.5 h-3.5" />}
+            {showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
           </button>
 
-          {/* Theme toggle */}
+          {/* Theme Toggle */}
           <button
             onClick={toggleTheme}
             title="Switch Dark / Light theme"
-            className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center transition-colors"
           >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-zinc-700" />}
           </button>
 
-          {/* Inspector toggle (desktop) */}
+          {/* Inspector Toggle */}
           <button
             onClick={() => setInspectorOpen(!inspectorOpen)}
             title="Toggle Properties Inspector"
-            className={`hidden lg:flex p-1.5 rounded-lg border transition-colors ${
+            className={`hidden lg:flex w-7 h-7 rounded-md border items-center justify-center transition-colors ${
               inspectorOpen
-                ? 'border-blue-500/50 bg-[var(--bg-selected)] text-blue-400'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Info className="w-3.5 h-3.5" />
+            <PanelRight className="w-3.5 h-3.5" />
           </button>
 
           {/* User Avatar Dropdown */}
-          <div className="relative">
+          <div className="relative pl-0.5">
             <button
               onClick={() => setUserMenuOpen((v) => !v)}
-              className="w-8 h-8 rounded-full bg-[var(--bg-selected)] border border-blue-500/60 text-blue-500 dark:text-blue-300 text-[11px] font-bold flex items-center justify-center"
+              className="w-7 h-7 rounded-full bg-[var(--bg-active)] border border-[var(--border-strong)] hover:border-[var(--accent-border)] text-[var(--text-primary)] font-mono-code text-[10px] font-bold flex items-center justify-center transition-colors"
               title={`${user.displayName} (${user.role})`}
             >
               {initials}
@@ -441,11 +471,11 @@ export function Toolbar({
             {userMenuOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
-                <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-1.5 z-50">
-                  <div className="px-2.5 py-2 border-b border-[var(--border-subtle)]">
-                    <div className="text-xs font-bold text-[var(--text-primary)] truncate">{user.displayName}</div>
-                    <div className="text-[11px] text-[var(--text-muted)] font-mono-code">
-                      @{user.username} • {user.role}
+                <div className="absolute right-0 mt-1.5 w-48 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-1 z-50">
+                  <div className="px-2 py-1.5 border-b border-[var(--border-subtle)]">
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">{user.displayName}</div>
+                    <div className="text-[10.5px] text-[var(--text-muted)] font-mono-code">
+                      @{user.username} · {user.role}
                     </div>
                   </div>
                   {user.role === 'admin' && (
@@ -454,9 +484,9 @@ export function Toolbar({
                         setUserMenuOpen(false);
                         routerNav('/admin');
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 mt-1 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      className="w-full h-7 flex items-center gap-2 px-2 mt-1 rounded-[5px] text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
-                      <Shield className="w-3.5 h-3.5 text-blue-400" />
+                      <Shield className="w-3.5 h-3.5 text-[var(--accent)]" />
                       Admin Console
                     </button>
                   )}
@@ -465,7 +495,7 @@ export function Toolbar({
                       setUserMenuOpen(false);
                       onLogout();
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10"
+                    className="w-full h-7 flex items-center gap-2 px-2 rounded-[5px] text-[11.5px] text-rose-400 hover:bg-rose-500/10"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     Sign Out
@@ -477,22 +507,22 @@ export function Toolbar({
         </div>
       </header>
 
-      {/* Mobile Bottom Tab Bar + Elevated Upload FAB */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 h-16 bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-3 flex items-center justify-around z-30 pb-[env(safe-area-inset-bottom)]">
+      {/* Mobile Compact 52px Bottom Dock (Flat Hairline + Compact Stark + Pill) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 h-[52px] bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-2 flex items-center justify-around z-30 pb-[env(safe-area-inset-bottom)]">
         <button
           onClick={() => setActiveSection('files')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-            activeSection === 'files' ? 'text-blue-400' : 'text-[var(--text-muted)]'
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+            activeSection === 'files' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          <Folder className="w-4 h-4" />
+          <Folder className="w-3.5 h-3.5" />
           Files
         </button>
         <button
           onClick={onOpenSearch}
-          className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[var(--text-muted)]"
+          className="flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 text-[var(--text-muted)]"
         >
-          <Search className="w-4 h-4" />
+          <Search className="w-3.5 h-3.5" />
           Search
         </button>
         <button
@@ -501,26 +531,26 @@ export function Toolbar({
           }}
           disabled={!permissions.write}
           aria-label="Upload from device"
-          className="w-11 h-11 -mt-4 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-500/30 flex items-center justify-center disabled:opacity-40"
+          className="w-10 h-7 rounded-md bg-[var(--cta-bg)] text-[var(--cta-fg)] flex items-center justify-center disabled:opacity-40 transition-colors"
         >
-          <Plus className="w-5 h-5" />
+          <Plus className="w-4 h-4 stroke-[2.5]" />
         </button>
         <button
-          onClick={() => setActiveSection('shares')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-            activeSection === 'shares' ? 'text-blue-400' : 'text-[var(--text-muted)]'
+          onClick={() => setActiveSection('downloads')}
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+            activeSection === 'downloads' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          <Link2 className="w-4 h-4" />
-          Shares
+          <DownloadCloud className="w-3.5 h-3.5" />
+          Downloads
         </button>
         <button
           onClick={() => setActiveSection('trash')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-            activeSection === 'trash' ? 'text-blue-400' : 'text-[var(--text-muted)]'
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+            activeSection === 'trash' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="w-3.5 h-3.5" />
           Trash
         </button>
       </nav>

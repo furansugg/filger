@@ -324,11 +324,11 @@ export function DownloadModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sidebar)] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0">
+            <div className="w-7 h-7 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)] shrink-0">
               <DownloadCloud className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -429,7 +429,7 @@ export function DownloadModal({
                     if (probeError) setProbeError('');
                   }}
                   placeholder="https://example.com/file.zip, .m3u8, .mpd, or YouTube URL"
-                  className="flex-1 min-w-0 h-9.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                  className="flex-1 min-w-0 h-8.5 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -437,7 +437,7 @@ export function DownloadModal({
                   disabled={!url.trim() || probing}
                   className="h-9.5 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 disabled:opacity-45"
                 >
-                  {probing ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" /> : <Search className="w-3.5 h-3.5 text-blue-400" />}
+                  {probing ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" /> : <Search className="w-3.5 h-3.5 text-[var(--accent)]" />}
                   Inspect
                 </button>
               </div>
@@ -462,7 +462,7 @@ export function DownloadModal({
                 value={batchUrls}
                 onChange={(e) => setBatchUrls(e.target.value)}
                 placeholder={'https://example.com/archive-1.zip\nhttps://example.com/stream.m3u8\nhttps://youtu.be/...'}
-                className="w-full p-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500 resize-y"
+                className="w-full p-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
               />
             </div>
           )}
@@ -486,7 +486,7 @@ export function DownloadModal({
                     className="w-20 h-12 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0 bg-black/30"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+                  <div className="w-9 h-9 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)] shrink-0">
                     {probe.kind === 'direct' ? <DownloadCloud className="w-5 h-5" /> : <Film className="w-5 h-5" />}
                   </div>
                 )}
@@ -495,7 +495,7 @@ export function DownloadModal({
                     {probe.title || probe.filename}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded font-mono-code font-bold uppercase bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                    <span className="px-1.5 py-0.5 rounded font-mono-code font-bold uppercase bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
                       {probe.kind}
                     </span>
                     <span className="px-1.5 py-0.5 rounded font-mono-code font-semibold uppercase bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
@@ -535,7 +535,7 @@ export function DownloadModal({
                       <button
                         type="button"
                         onClick={() => setSelectedSubKeys(probe.subtitles!.map(subKey))}
-                        className="text-blue-400 hover:underline font-semibold"
+                        className="text-[var(--accent)] hover:underline font-semibold"
                       >
                         All
                       </button>
@@ -600,7 +600,7 @@ export function DownloadModal({
               <select
                 value={mountId}
                 onChange={(e) => setMountId(e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               >
                 {mounts.map((m) => {
                   const disabled = m.readOnly || (m.permissions ? !m.permissions.write : false);
@@ -619,7 +619,7 @@ export function DownloadModal({
                 value={targetDir}
                 onChange={(e) => setTargetDir(e.target.value)}
                 placeholder="/"
-                className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
@@ -633,7 +633,7 @@ export function DownloadModal({
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
                   placeholder={probe?.filename || 'Auto-detect from URL / server'}
-                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                  className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
             )}
@@ -643,7 +643,7 @@ export function DownloadModal({
               <select
                 value={engine}
                 onChange={(e) => setEngine(e.target.value as 'auto' | 'http' | 'stream' | 'ytdlp')}
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               >
                 <option value="auto">Auto Detect (Recommended)</option>
                 <option value="http">Direct HTTP / HTTPS</option>
@@ -667,7 +667,7 @@ export function DownloadModal({
               <select
                 value={quality}
                 onChange={(e) => setQuality(e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               >
                 {qualityOptions.map((q) => (
                   <option key={q.id} value={q.id}>
@@ -690,7 +690,7 @@ export function DownloadModal({
                 value={externalSubUrl}
                 onChange={(e) => setExternalSubUrl(e.target.value)}
                 placeholder="https://example.com/episode-01.id.ass (auto-renamed to match video)"
-                className="w-full h-9 px-3 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
           )}
@@ -771,7 +771,7 @@ export function DownloadModal({
               <button
                 type="submit"
                 disabled={!canSubmit}
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
+                className="h-8 px-3.5 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-45"
               >
                 {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
                 {submitting

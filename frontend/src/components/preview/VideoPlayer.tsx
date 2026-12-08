@@ -883,44 +883,44 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       className={
         isFullscreen
           ? `relative w-screen h-screen bg-black text-white select-none overflow-hidden ${hudVisible ? '' : 'cursor-none'}`
-          : 'relative flex flex-col w-full h-full bg-[#07090F] text-white select-none'
+          : 'relative flex flex-col w-full h-full bg-black text-white select-none'
       }
     >
       {/* Top Status Strip inside Player (floating overlay in Fullscreen) */}
       <div
         className={
           isFullscreen
-            ? `absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-10 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-xs transition-opacity duration-300 ${
+            ? `absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-10 bg-gradient-to-b from-black/85 via-black/45 to-transparent text-xs transition-opacity duration-300 ${
                 hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`
-            : 'flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#111520] border-b border-[#232B3E] text-xs'
+            : 'flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[#09090B] border-b border-[#1D1D22] text-xs'
         }
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold truncate text-slate-100">{fileName}</span>
+          <span className="text-[11.5px] font-medium truncate text-zinc-200">{fileName}</span>
           {info && info.width > 0 && (
-            <span className="hidden sm:inline font-mono-code text-[11px] text-slate-400">
-              {info.width}×{info.height} ({info.videoCodec.toUpperCase()})
+            <span className="hidden sm:inline font-mono-code text-[10px] text-zinc-500">
+              {info.width}×{info.height} · {info.videoCodec.toUpperCase()}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] font-mono-code text-[10px] font-semibold ${
               activeQualityObj?.mode === 'direct'
-                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-200'
-                : 'bg-purple-500/15 border border-purple-500/40 text-purple-200'
+                ? 'bg-[#0B1E17] border border-[#00E599]/40 text-[#00E599]'
+                : 'bg-violet-500/15 border border-violet-500/35 text-violet-300'
             }`}
           >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                activeQualityObj?.mode === 'direct' ? 'bg-emerald-400' : 'bg-purple-400'
+                activeQualityObj?.mode === 'direct' ? 'bg-[#00E599]' : 'bg-violet-400'
               }`}
             />
             {badgeText}
           </span>
           {allSubtitles.length > 0 && (
-            <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-code text-[10px] font-bold">
+            <span className="inline-flex px-2 py-0.5 rounded-[5px] bg-[#0B1E17] border border-[#00E599]/35 text-[#00E599] font-mono-code text-[10px] font-semibold">
               {useStyledAss ? 'ASS Styled' : `CC (${allSubtitles.length})`}
             </span>
           )}
@@ -995,9 +995,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         </div>
 
         {(loadingInfo || switchingQuality) && (
-          <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 pointer-events-none">
-            <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-semibold text-slate-200">
+          <div className="absolute inset-0 bg-black/65 flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <div className="w-7 h-7 border-2 border-[#00E599] border-t-transparent rounded-full animate-spin" />
+            <span className="font-mono-code text-[11px] font-medium text-zinc-200">
               {switchingQuality ? `Switching to ${selectedQuality}...` : 'Analyzing video stream...'}
             </span>
           </div>
@@ -1007,49 +1007,49 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
           <button
             type="button"
             onClick={() => setFallbackNotice('')}
-            className="absolute inset-x-6 top-6 z-20 rounded-xl bg-amber-950/90 border border-amber-500/45 px-4 py-2.5 text-xs text-amber-200 text-center hover:bg-amber-950 transition-colors"
+            className="absolute inset-x-6 top-5 z-20 rounded-md bg-amber-950/90 border border-amber-500/40 px-3.5 py-2 text-[11.5px] text-amber-200 text-center hover:bg-amber-950 transition-colors"
           >
             {fallbackNotice}
           </button>
         )}
 
         {errorMsg && (
-          <div className="absolute inset-x-6 top-6 rounded-xl bg-rose-950/90 border border-rose-500/50 px-4 py-3 text-xs text-rose-200 text-center">
+          <div className="absolute inset-x-6 top-5 rounded-md bg-rose-950/90 border border-rose-500/45 px-3.5 py-2.5 text-[11.5px] text-rose-200 text-center">
             {errorMsg}
           </div>
         )}
 
-        {/* Desktop Quality Selector Popover (anchored bottom-right over video stage) */}
+        {/* Desktop Quality Selector Popover */}
         {qualityMenuOpen && info && (
           <div
-            className={`hidden md:block absolute right-5 ${
-              isFullscreen ? 'bottom-28' : 'bottom-4'
-            } z-30 w-72 rounded-2xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2.5 shadow-2xl`}
+            className={`hidden md:block absolute right-4 ${
+              isFullscreen ? 'bottom-24' : 'bottom-3'
+            } z-30 w-72 rounded-lg border border-[#2A2A32] bg-[#0C0C0E]/95 backdrop-blur-md p-2 shadow-2xl`}
           >
-            <div className="flex items-center justify-between px-2 pb-2 mb-1 border-b border-[#232B3E]">
-              <span className="text-xs font-bold text-white">Video Quality</span>
-              <span className="font-mono-code text-[10px] text-slate-400">
+            <div className="flex items-center justify-between px-2 pb-1.5 mb-1 border-b border-[#1D1D22]">
+              <span className="font-mono-code text-[9.5px] font-bold tracking-wider text-zinc-400 uppercase">Video Quality</span>
+              <span className="font-mono-code text-[9.5px] text-zinc-500">
                 Source: {info.height ? `${info.height}p` : 'Original'}
               </span>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {info.qualities.map((q) => {
                 const active = q.id === selectedQuality;
                 return (
                   <button
                     key={q.id}
                     onClick={() => handleSelectQuality(q)}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded-[5px] text-[11.5px] transition-colors ${
                       active
-                        ? 'bg-[#1A2D4D] border border-blue-500 text-white font-bold'
-                        : 'hover:bg-[#1E2538] text-slate-200'
+                        ? 'bg-[#0B1A15] border border-[#00E599]/40 text-[#00E599] font-semibold'
+                        : 'hover:bg-[#17171C] text-zinc-300 border border-transparent'
                     }`}
                   >
-                    <span className="flex items-center gap-2">
-                      <Check className={`w-3.5 h-3.5 text-blue-400 ${active ? 'opacity-100' : 'opacity-0'}`} />
+                    <span className="flex items-center gap-1.5">
+                      <Check className={`w-3 h-3 text-[#00E599] ${active ? 'opacity-100' : 'opacity-0'}`} />
                       {q.label}
                     </span>
-                    <span className="font-mono-code text-[10px] text-slate-400">
+                    <span className="font-mono-code text-[10px] text-zinc-500">
                       {formatBitrate(q.bitrateKbps)}
                     </span>
                   </button>
@@ -1057,27 +1057,27 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               })}
             </div>
             {activeQualityObj?.mode === 'direct' && !info.directPlayable && info.transcodeAvailable && (
-              <p className="px-2 pt-2 text-[10px] text-slate-400">
+              <p className="px-2 pt-1.5 text-[10px] text-zinc-500">
                 Direct Play active (0% VPS CPU). Switch to Smart Remux / HLS if audio or video has issues.
               </p>
             )}
             {!info.transcodeAvailable && (
-              <p className="px-2 pt-2 text-[10px] text-amber-300/90">
+              <p className="px-2 pt-1.5 text-[10px] text-amber-300/90">
                 Install FFmpeg on host to enable 720p / 480p / 360p downscaling.
               </p>
             )}
-            <div className="mt-2 pt-2 border-t border-[#232B3E] flex items-center justify-between px-2">
-              <span className="text-[11px] font-semibold text-slate-300">Smart Auto Quality (Mobile)</span>
+            <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] flex items-center justify-between px-2">
+              <span className="text-[11px] font-medium text-zinc-300">Smart Auto Quality (Mobile)</span>
               <button
                 onClick={toggleSmartAuto}
-                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
-                  smartAuto ? 'bg-blue-600 justify-end' : 'bg-slate-700 justify-start'
+                className={`w-8 h-4.5 rounded-full p-0.5 transition-colors flex items-center ${
+                  smartAuto ? 'bg-[#00E599] justify-end' : 'bg-zinc-700 justify-start'
                 }`}
               >
-                <span className="w-4 h-4 rounded-full bg-white" />
+                <span className="w-3.5 h-3.5 rounded-full bg-[#09090B]" />
               </button>
             </div>
-            <div className="px-2 pt-1.5 font-mono-code text-[10px] text-slate-500">
+            <div className="px-2 pt-1 font-mono-code text-[9.5px] text-zinc-500">
               Position {formatDuration(currentTime)} preserved on switch
             </div>
           </div>
@@ -1086,12 +1086,12 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         {/* Subtitle Picker Popover */}
         {subMenuOpen && info && (
           <div
-            className={`absolute right-4 sm:right-32 ${
-              isFullscreen ? 'bottom-28' : 'bottom-4'
-            } z-30 w-72 rounded-xl border border-[#334155] bg-[#131826]/95 backdrop-blur-md p-2 shadow-2xl`}
+            className={`absolute right-4 sm:right-28 ${
+              isFullscreen ? 'bottom-24' : 'bottom-3'
+            } z-30 w-72 rounded-lg border border-[#2A2A32] bg-[#0C0C0E]/95 backdrop-blur-md p-2 shadow-2xl`}
           >
-            <div className="px-2 pb-1.5 mb-1 border-b border-[#232B3E] text-xs font-bold text-white">
-              Subtitles (.ass / .srt / .vtt)
+            <div className="px-2 pb-1.5 mb-1 border-b border-[#1D1D22] font-mono-code text-[9.5px] font-bold tracking-wider text-zinc-400 uppercase">
+              Subtitles (Auto + Subs/)
             </div>
             <div className="max-h-56 overflow-y-auto space-y-0.5">
               <button
@@ -1099,12 +1099,14 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                   setActiveSubId('off');
                   setSubMenuOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
-                  activeSubId === 'off' ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-[5px] text-[11.5px] ${
+                  activeSubId === 'off'
+                    ? 'bg-[#0B1A15] border border-[#00E599]/40 text-[#00E599] font-semibold'
+                    : 'text-zinc-400 hover:bg-[#17171C] border border-transparent'
                 }`}
               >
                 <span>Off</span>
-                {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-blue-400" />}
+                {activeSubId === 'off' && <Check className="w-3.5 h-3.5 text-[#00E599]" />}
               </button>
               {allSubtitles.map((sub) => {
                 const isAss = sub.format === 'ass' || sub.format === 'ssa';
@@ -1120,60 +1122,66 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                       setActiveSubId(sub.id);
                       setSubMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
-                      activeSubId === sub.id ? 'bg-[#1A2D4D] text-white font-bold' : 'text-slate-300 hover:bg-[#1E2538]'
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] text-[11.5px] ${
+                      activeSubId === sub.id
+                        ? 'bg-[#0B1A15] border border-[#00E599]/40 text-[#00E599] font-semibold'
+                        : 'text-zinc-300 hover:bg-[#17171C] border border-transparent'
                     }`}
                   >
                     <span className="min-w-0 text-left">
                       <span className="block truncate">{sub.label}</span>
                       {subFolderHint && (
-                        <span className="block truncate font-mono-code text-[9px] text-slate-400">
+                        <span className="block truncate font-mono-code text-[9px] text-zinc-500">
                           {subFolderHint}
                         </span>
                       )}
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
                       <span
-                        className={`px-1.5 py-0.2 rounded font-mono-code text-[9px] uppercase font-bold ${
+                        className={`px-1.5 py-[1px] rounded font-mono-code text-[8.5px] uppercase font-bold ${
                           isAss
-                            ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
-                            : 'bg-slate-700/60 text-slate-300'
+                            ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
+                            : 'bg-zinc-800 text-zinc-400'
                         }`}
                       >
                         {sub.format}
                       </span>
-                      {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                      {activeSubId === sub.id && <Check className="w-3.5 h-3.5 text-[#00E599]" />}
                     </span>
                   </button>
                 );
               })}
               {allSubtitles.length === 0 && (
-                <div className="px-2.5 py-2 text-[11px] text-slate-400">
+                <div className="px-2 py-2 text-[11px] text-zinc-500">
                   No sidecar subtitles found in this folder or its subfolders.
                 </div>
               )}
             </div>
             {isAssTrack && (
-              <div className="mt-1.5 pt-1.5 border-t border-[#232B3E] flex items-center justify-between px-2 text-[11px]">
-                <span className="text-slate-400">ASS Renderer</span>
-                <div className="inline-flex rounded-md bg-[#0B0F1A] border border-[#232B3E] p-0.5">
+              <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] flex items-center justify-between px-1 text-[10.5px]">
+                <span className="text-zinc-500">ASS Mode</span>
+                <div className="inline-flex rounded-[5px] bg-[#09090B] border border-[#1D1D22] p-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setAssFallbackVtt(false);
                       setAssRenderMode('styled');
                     }}
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                      useStyledAss ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                    className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
+                      useStyledAss
+                        ? 'bg-[#0B1E17] border border-[#00E599]/45 text-[#00E599]'
+                        : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
-                    Styled
+                    ASS Styled
                   </button>
                   <button
                     type="button"
                     onClick={() => setAssRenderMode('vtt')}
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                      !useStyledAss ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                    className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
+                      !useStyledAss
+                        ? 'bg-[#1C1C22] border border-[#2E2E36] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
                     Simple VTT
@@ -1182,11 +1190,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               </div>
             )}
             {!publicShareToken && mountId && (
-              <div className="mt-1.5 pt-1.5 border-t border-[#232B3E]">
+              <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22]">
                 <button
                   type="button"
                   onClick={openSubPicker}
-                  className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#181E2C] hover:bg-[#1E2538] border border-[#2E3952] text-[11px] font-semibold text-blue-300"
+                  className="w-full flex items-center justify-center gap-1.5 px-2.5 h-7 rounded-[5px] bg-[#111114] hover:bg-[#17171C] border border-[#26262E] text-[11px] font-medium text-[#00E599]"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   Load subtitle from folder...
@@ -1198,41 +1206,42 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
         {/* Manual Server Subtitle File Picker Overlay */}
         {subPickerOpen && !publicShareToken && mountId && (
-          <div className="absolute inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="w-full max-w-md rounded-2xl border border-[#334155] bg-[#131826] shadow-2xl overflow-hidden flex flex-col max-h-[82%]">
-              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#0F131C] border-b border-[#232B3E]">
+          <div className="absolute inset-0 z-40 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-lg border border-[#2A2A32] bg-[#0C0C0E] shadow-2xl overflow-hidden flex flex-col max-h-[82%]">
+              <div className="h-px w-full bg-[#00E599]/50 shrink-0" />
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#09090B] border-b border-[#1D1D22]">
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-white">Choose Subtitle File</div>
-                  <div className="font-mono-code text-[10px] text-slate-400 truncate">{subPickerDir}</div>
+                  <div className="text-[12.5px] font-semibold text-zinc-100">Choose Subtitle File</div>
+                  <div className="font-mono-code text-[10px] text-zinc-500 truncate">{subPickerDir}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSubPickerOpen(false)}
-                  className="p-1 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-300"
+                  className="w-6.5 h-6.5 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-zinc-400 flex items-center justify-center"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="px-3 py-2 border-b border-[#232B3E] flex items-center justify-between gap-2 bg-[#111520]">
+              <div className="px-3 py-1.5 border-b border-[#1D1D22] flex items-center justify-between gap-2 bg-[#0C0C0E]">
                 <button
                   type="button"
                   disabled={subPickerDir === '/' || subPickerLoading}
                   onClick={() => loadSubPickerDir(parentDirOfPath(subPickerDir))}
-                  className="px-2.5 py-1 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] disabled:opacity-40 text-[11px] font-semibold text-slate-200 flex items-center gap-1"
+                  className="h-6.5 px-2 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] disabled:opacity-40 text-[11px] font-medium text-zinc-200 flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3 h-3" /> Up
                 </button>
-                <span className="text-[10px] text-slate-400">Supports .ass, .ssa, .srt, .vtt</span>
+                <span className="font-mono-code text-[9.5px] text-zinc-500">.ass · .ssa · .srt · .vtt</span>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
                 {subPickerLoading ? (
-                  <div className="py-8 text-center text-xs text-slate-400">Loading folder...</div>
+                  <div className="py-8 text-center font-mono-code text-[11px] text-zinc-500">Loading folder...</div>
                 ) : subPickerError ? (
                   <div className="py-6 px-3 text-center text-xs text-rose-300">{subPickerError}</div>
                 ) : subPickerEntries.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-400">
+                  <div className="py-8 text-center text-[11.5px] text-zinc-500">
                     No folders or subtitle files here.
                   </div>
                 ) : (
@@ -1246,22 +1255,22 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                         onClick={() =>
                           entry.isDir ? loadSubPickerDir(entry.path) : handlePickSubtitleFile(entry)
                         }
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-slate-200 hover:bg-[#1E2538] transition-colors"
+                        className="w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-[5px] text-left text-[12px] text-zinc-200 hover:bg-[#17171C] transition-colors"
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           {entry.isDir ? (
-                            <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                            <Folder className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                           ) : (
-                            <Subtitles className="w-4 h-4 text-purple-300 shrink-0" />
+                            <Subtitles className="w-3.5 h-3.5 text-[#00E599] shrink-0" />
                           )}
                           <span className="truncate">{entry.name}</span>
                         </span>
                         {!entry.isDir && (
                           <span
-                            className={`px-1.5 py-0.5 rounded font-mono-code text-[9px] uppercase font-bold shrink-0 ${
+                            className={`px-1.5 py-[1px] rounded font-mono-code text-[9px] uppercase font-bold shrink-0 ${
                               isAss
-                                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/35'
-                                : 'bg-slate-700/60 text-slate-300'
+                                ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
+                                : 'bg-zinc-800 text-zinc-400'
                             }`}
                           >
                             {ext}
@@ -1277,14 +1286,14 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         )}
       </div>
 
-      {/* Controls Deck + Timeline Scrubber with 16:9 Hover Thumbnail Preview Box */}
+      {/* Compact Cinema Controls Deck + Neon Mint Timeline Scrubber */}
       <div
         className={
           isFullscreen
-            ? `absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-6 pt-12 pb-5 space-y-2.5 transition-opacity duration-300 ${
+            ? `absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-6 pt-10 pb-4 space-y-2 transition-opacity duration-300 ${
                 hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`
-            : 'bg-[#131722] border-t border-[#232B3E] px-4 py-3 space-y-2.5'
+            : 'bg-[#09090B] border-t border-[#1D1D22] px-3.5 py-2.5 space-y-2'
         }
       >
         {/* Custom Timeline Scrubber */}
@@ -1310,7 +1319,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             }
             setHoverState(null);
           }}
-          className="relative h-6 flex items-center cursor-pointer group"
+          className="relative h-5 flex items-center cursor-pointer group"
         >
           {/* Floating 16:9 Hover Thumbnail Preview Box right above Slider */}
           {hoverState && (
@@ -1321,64 +1330,63 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                   Math.min(hoverState.trackWidth - 104, hoverState.px),
                 )}px`,
               }}
-              className="absolute bottom-8 -translate-x-1/2 z-40 pointer-events-none flex flex-col items-center"
+              className="absolute bottom-7 -translate-x-1/2 z-40 pointer-events-none flex flex-col items-center"
             >
-              <div className="rounded-xl border border-blue-500/80 bg-[#131722]/95 p-1.5 shadow-2xl">
+              <div className="rounded-lg border border-[#00E599]/60 bg-[#0C0C0E]/95 p-1 shadow-2xl">
                 {spriteStyle ? (
-                  <div className="rounded-lg overflow-hidden bg-black" style={spriteStyle} />
+                  <div className="rounded-[5px] overflow-hidden bg-black" style={spriteStyle} />
                 ) : (
-                  <div className="w-40 h-22 rounded-lg bg-[#0D1017] flex flex-col items-center justify-center text-[10px] text-slate-400 px-2 text-center">
+                  <div className="w-36 h-20 rounded-[5px] bg-[#09090B] flex flex-col items-center justify-center text-[10px] text-zinc-400 px-2 text-center">
                     <span className="font-mono-code font-bold text-white text-xs">
                       {formatDuration(hoverState.time)}
                     </span>
                     <span className="mt-1">
-                      {trickplay?.generating ? 'Building frame preview...' : 'Click to seek'}
+                      {trickplay?.generating ? 'Building preview...' : 'Click to seek'}
                     </span>
                   </div>
                 )}
                 {spriteStyle && (
                   <div className="flex items-center justify-between px-1.5 pt-1">
-                    <span className="font-mono-code text-xs font-bold text-white">
+                    <span className="font-mono-code text-[11px] font-bold text-white">
                       {formatDuration(hoverState.time)}
                     </span>
-                    <span className="text-[10px] font-semibold text-blue-300">Click to seek</span>
+                    <span className="font-mono-code text-[9.5px] text-[#00E599]">Seek</span>
                   </div>
                 )}
               </div>
-              {/* Downward pointer caret */}
-              <div className="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-t-[6px] border-t-blue-500" />
+              <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[5px] border-t-[#00E599]" />
             </div>
           )}
 
           {/* Track Bar */}
-          <div className="relative w-full h-1.5 group-hover:h-2 rounded-full bg-[#232B3E] transition-all overflow-visible">
+          <div className="relative w-full h-1 group-hover:h-1.5 rounded-full bg-[#1D1D22] transition-all overflow-visible">
             {/* Buffered */}
             <div
-              className="absolute inset-y-0 left-0 rounded-full bg-blue-500/25"
+              className="absolute inset-y-0 left-0 rounded-full bg-[#2E2E36]"
               style={{ width: `${bufferedPct}%` }}
             />
             {/* Hover highlight range */}
             {hoverState && (
               <div
-                className="absolute inset-y-0 left-0 rounded-full bg-white/20"
+                className="absolute inset-y-0 left-0 rounded-full bg-white/15"
                 style={{ width: `${hoverState.percent * 100}%` }}
               />
             )}
-            {/* Played gradient */}
+            {/* Played Neon Mint bar */}
             <div
-              className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-blue-500 to-purple-500"
+              className="absolute inset-y-0 left-0 rounded-full bg-[#00E599]"
               style={{ width: `${playedPct}%` }}
             />
             {/* Hover tick */}
             {hoverState && (
               <div
-                className="absolute top-1/2 -translate-y-1/2 w-0.5 h-3.5 bg-white rounded-full shadow"
+                className="absolute top-1/2 -translate-y-1/2 w-0.5 h-3 bg-white rounded-full shadow"
                 style={{ left: `${hoverState.percent * 100}%` }}
               />
             )}
             {/* Playhead knob */}
             <div
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-blue-500 shadow"
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-[#FAFAFA] border-2 border-[#00E599] shadow"
               style={{ left: `${playedPct}%` }}
             />
           </div>
@@ -1386,23 +1394,23 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
         {/* Transport & Quality Controls Row */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={togglePlay}
-              className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center text-white transition-colors"
+              className="w-8 h-7 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] flex items-center justify-center text-[#09090B] transition-colors"
               aria-label={playing ? 'Pause' : 'Play'}
             >
-              {playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
+              {playing ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
             </button>
             <button
               onClick={() => seekBy(-10)}
-              className="px-2 py-1.5 rounded-lg bg-[#181E2C] border border-[#232B3E] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200 flex items-center gap-1"
+              className="h-7 px-2 rounded-md bg-[#111114] border border-[#222228] hover:bg-[#18181D] font-mono-code text-[10.5px] font-medium text-zinc-300 flex items-center gap-1"
             >
               <RotateCcw className="w-3 h-3" /> 10s
             </button>
             <button
               onClick={() => seekBy(10)}
-              className="px-2 py-1.5 rounded-lg bg-[#181E2C] border border-[#232B3E] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200 flex items-center gap-1"
+              className="h-7 px-2 rounded-md bg-[#111114] border border-[#222228] hover:bg-[#18181D] font-mono-code text-[10.5px] font-medium text-zinc-300 flex items-center gap-1"
             >
               10s <RotateCw className="w-3 h-3" />
             </button>
@@ -1414,9 +1422,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                   videoRef.current.muted = !muted;
                   setMuted(!muted);
                 }}
-                className="p-1.5 text-slate-300 hover:text-white"
+                className="p-1 text-zinc-400 hover:text-zinc-100"
               >
-                {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {muted || volume === 0 ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               </button>
               <input
                 type="range"
@@ -1433,12 +1441,12 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                     videoRef.current.muted = val === 0;
                   }
                 }}
-                className="w-16 accent-blue-500 cursor-pointer"
+                className="w-16 accent-[#00E599] cursor-pointer"
               />
             </div>
 
-            <span className="font-mono-code text-xs text-slate-200 ml-1">
-              {formatDuration(currentTime)} <span className="text-slate-500">/</span> {formatDuration(effectiveDuration)}
+            <span className="font-mono-code text-[11px] text-zinc-300 ml-1">
+              {formatDuration(currentTime)} <span className="text-zinc-600">/</span> {formatDuration(effectiveDuration)}
             </span>
           </div>
 
@@ -1449,10 +1457,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                   setSubMenuOpen((v) => !v);
                   setQualityMenuOpen(false);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
+                className={`h-7 px-2.5 rounded-md border font-mono-code text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${
                   activeSubId !== 'off'
-                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                    : 'bg-[#181E2C] border-[#2E3952] text-slate-300'
+                    ? 'bg-[#0B1E17] border-[#00E599]/45 text-[#00E599]'
+                    : 'bg-[#111114] border-[#26262E] text-zinc-300 hover:bg-[#18181D]'
                 }`}
               >
                 <Subtitles className="w-3.5 h-3.5" />
@@ -1462,29 +1470,29 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
 
             <button
               onClick={() => {
+                setQualityMenuOpen((v) => !v);
+                setSubMenuOpen(false);
+              }}
+              className={`h-7 px-2.5 rounded-md border font-mono-code text-[10.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+                activeQualityObj?.mode === 'direct' || qualityMenuOpen
+                  ? 'bg-[#0B1E17] border-[#00E599]/45 text-[#00E599]'
+                  : 'bg-[#111114] border-[#26262E] hover:border-[#3F3F46] text-zinc-200'
+              }`}
+            >
+              <Settings className="w-3 h-3" />
+              {qualityButtonLabel}
+            </button>
+
+            <button
+              onClick={() => {
                 const speeds = [0.5, 1, 1.25, 1.5, 2];
                 const next = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
                 setSpeed(next);
                 if (videoRef.current) videoRef.current.playbackRate = next;
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] font-mono-code text-[11px] font-bold text-slate-200"
+              className="h-7 px-2 rounded-md bg-[#111114] border border-[#26262E] hover:bg-[#18181D] font-mono-code text-[10.5px] font-medium text-zinc-300"
             >
               {speed}x
-            </button>
-
-            <button
-              onClick={() => {
-                setQualityMenuOpen((v) => !v);
-                setSubMenuOpen(false);
-              }}
-              className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                qualityMenuOpen
-                  ? 'bg-[#1A2D4D] border-blue-500 text-white'
-                  : 'bg-[#181E2C] border-[#2E3952] hover:border-blue-500/60 text-slate-100'
-              }`}
-            >
-              <Settings className="w-3.5 h-3.5 text-blue-400" />
-              {qualityButtonLabel}
             </button>
 
             <button
@@ -1493,17 +1501,17 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                 v?.requestPictureInPicture?.().catch(() => {});
               }}
               title="Picture-in-Picture"
-              className="hidden sm:flex p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-200"
+              className="hidden sm:flex w-7 h-7 rounded-md bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-zinc-300 items-center justify-center"
             >
-              <PictureInPicture2 className="w-4 h-4" />
+              <PictureInPicture2 className="w-3.5 h-3.5" />
             </button>
 
             <button
               onClick={toggleFullscreen}
               title="Fullscreen (F)"
-              className="p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-200"
+              className="w-7 h-7 rounded-md bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-zinc-300 flex items-center justify-center"
             >
-              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+              {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
             </button>
           </div>
         </div>
@@ -1514,13 +1522,15 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         <div
           className={
             isFullscreen
-              ? 'md:hidden absolute inset-x-0 bottom-0 z-40 bg-[#0F131C]/95 backdrop-blur-md border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto'
-              : 'md:hidden bg-[#0F131C] border-t border-[#232B3E] p-3.5 space-y-2 max-h-72 overflow-y-auto'
+              ? 'md:hidden absolute inset-x-0 bottom-0 z-40 bg-[#0C0C0E]/95 backdrop-blur-md border-t border-[#26262E] p-3 space-y-1.5 max-h-72 overflow-y-auto'
+              : 'md:hidden bg-[#0C0C0E] border-t border-[#1D1D22] p-3 space-y-1.5 max-h-72 overflow-y-auto'
           }
         >
           <div className="flex items-center justify-between text-xs pb-1">
-            <span className="font-bold text-white">Stream Quality (Mobile)</span>
-            <span className="font-mono-code text-[10px] text-slate-400">Source: {info.height}p</span>
+            <span className="font-mono-code text-[10px] font-bold tracking-wider uppercase text-zinc-400">
+              Stream Quality
+            </span>
+            <span className="font-mono-code text-[10px] text-zinc-500">Source: {info.height}p</span>
           </div>
           {info.qualities.map((q) => {
             const active = q.id === selectedQuality;
@@ -1528,34 +1538,34 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               <button
                 key={q.id}
                 onClick={() => handleSelectQuality(q)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs ${
+                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md border text-[11.5px] ${
                   active
-                    ? 'bg-[#1A2D4D] border-blue-500 text-white font-bold'
-                    : 'bg-[#131722] border-[#232B3E] text-slate-200'
+                    ? 'bg-[#0B1A15] border-[#00E599]/50 text-[#00E599] font-semibold'
+                    : 'bg-[#111114] border-[#1D1D22] text-zinc-300'
                 }`}
               >
                 <span>
                   {active ? '✓ ' : ''}
                   {q.label}
                 </span>
-                <span className="font-mono-code text-[10px] text-slate-400">{formatBitrate(q.bitrateKbps)}</span>
+                <span className="font-mono-code text-[10px] text-zinc-500">{formatBitrate(q.bitrateKbps)}</span>
               </button>
             );
           })}
           {activeQualityObj?.mode === 'direct' && !info.directPlayable && info.transcodeAvailable && (
-            <p className="px-1 pt-0.5 text-[10px] text-slate-400">
+            <p className="px-1 pt-0.5 text-[10px] text-zinc-500">
               Direct Play active (0% VPS CPU). Switch to Smart Remux / HLS if audio or video has issues.
             </p>
           )}
-          <div className="pt-2 border-t border-[#232B3E] flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold text-slate-300">Smart Auto Quality (Mobile)</span>
+          <div className="pt-2 border-t border-[#1D1D22] flex items-center justify-between px-1">
+            <span className="text-[11px] font-medium text-zinc-300">Smart Auto Quality (Mobile)</span>
             <button
               onClick={toggleSmartAuto}
-              className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
-                smartAuto ? 'bg-blue-600 justify-end' : 'bg-slate-700 justify-start'
+              className={`w-8 h-4.5 rounded-full p-0.5 transition-colors flex items-center ${
+                smartAuto ? 'bg-[#00E599] justify-end' : 'bg-zinc-700 justify-start'
               }`}
             >
-              <span className="w-4 h-4 rounded-full bg-white" />
+              <span className="w-3.5 h-3.5 rounded-full bg-[#09090B]" />
             </button>
           </div>
         </div>

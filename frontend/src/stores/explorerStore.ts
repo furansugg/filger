@@ -91,7 +91,7 @@ export function applyThemeClass(theme: 'dark' | 'light') {
   if (typeof document === 'undefined') return;
   document.documentElement.classList.toggle('dark', theme === 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0D1017' : '#F3F5F9');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#09090B' : '#FAFAFA');
 }
 
 export const useExplorerStore = create<ExplorerState>((set, get) => ({

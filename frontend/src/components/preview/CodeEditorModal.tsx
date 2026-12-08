@@ -137,38 +137,39 @@ export function CodeEditorModal({
   if (!entry) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6">
-      <div className="w-full max-w-6xl h-[86vh] rounded-2xl border border-[#2E3952] bg-[#0B0E14] shadow-2xl overflow-hidden flex flex-col text-white">
-        {/* Header */}
-        <div className="h-14 px-4 bg-[#131722] border-b border-[#232B3E] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-              <FileCode2 className="w-4 h-4" />
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-5">
+      <div className="w-full max-w-6xl h-[86vh] rounded-xl border border-[#2A2A32] bg-[#09090B] shadow-2xl overflow-hidden flex flex-col text-zinc-100">
+        <div className="h-px w-full bg-[#00E599]/50 shrink-0" />
+        {/* Compact 42px Header */}
+        <div className="h-[42px] px-3.5 bg-[#0C0C0E] border-b border-[#1D1D22] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-6 h-6 rounded-[5px] bg-sky-500/12 border border-sky-500/25 flex items-center justify-center text-sky-400 shrink-0">
+              <FileCode2 className="w-3.5 h-3.5" />
             </div>
-            <span className="text-sm font-bold truncate">{entry.name}</span>
+            <span className="text-[12.5px] font-semibold truncate">{entry.name}</span>
             {dirty && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-semibold">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 border border-amber-500/30 text-amber-300 font-mono-code text-[9.5px] font-semibold">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                Unsaved changes
+                MODIFIED
               </span>
             )}
             {!canWrite && fileData && (
-              <span className="px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-300 text-[10px] font-semibold">
-                Read-Only
+              <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-mono-code text-[9.5px] font-semibold">
+                RO
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setWordWrap((w) => !w)}
-              className={`hidden sm:flex px-2.5 py-1.5 rounded-lg border text-xs items-center gap-1.5 ${
+              className={`hidden sm:flex h-6.5 px-2 rounded-[5px] border text-[11px] font-medium items-center gap-1 ${
                 wordWrap
-                  ? 'bg-[#1A2D4D] border-blue-500/50 text-blue-300'
-                  : 'bg-[#181E2C] border-[#2E3952] text-slate-300'
+                  ? 'bg-[#0B1A15] border-[#00E599]/40 text-[#00E599]'
+                  : 'bg-[#111114] border-[#26262E] text-zinc-400'
               }`}
             >
-              <WrapText className="w-3.5 h-3.5" />
+              <WrapText className="w-3 h-3" />
               Wrap: {wordWrap ? 'ON' : 'OFF'}
             </button>
 
@@ -176,9 +177,9 @@ export function CodeEditorModal({
               <button
                 onClick={handleSave}
                 disabled={!dirty || saving}
-                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5"
+                className="h-6.5 px-2.5 rounded-[5px] bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] text-[11px] font-semibold flex items-center gap-1"
               >
-                <Save className="w-3.5 h-3.5" />
+                <Save className="w-3 h-3" />
                 {saving ? 'Saving...' : 'Save (Ctrl+S)'}
               </button>
             )}
@@ -187,9 +188,9 @@ export function CodeEditorModal({
               onClick={() => {
                 if (!dirty || window.confirm('Discard unsaved changes?')) onClose();
               }}
-              className="p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-slate-300"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-zinc-400 hover:text-zinc-100 flex items-center justify-center"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -198,9 +199,9 @@ export function CodeEditorModal({
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Sibling Text Files Sidebar */}
           {editableSiblings.length > 1 && (
-            <aside className="hidden md:flex w-52 shrink-0 flex-col bg-[#111520] border-r border-[#232B3E] p-3 overflow-y-auto gap-1">
-              <div className="px-2 pb-1 text-[10px] font-bold tracking-widest text-slate-500 uppercase">
-                Folder Text Files
+            <aside className="hidden md:flex w-48 shrink-0 flex-col bg-[#0C0C0E] border-r border-[#1D1D22] p-2 overflow-y-auto gap-0.5">
+              <div className="px-2 pb-1 font-mono-code text-[9.5px] font-semibold tracking-wider text-zinc-500 uppercase">
+                Folder Files
               </div>
               {editableSiblings.map((sib) => {
                 const active = sib.path === entry.path;
@@ -211,10 +212,10 @@ export function CodeEditorModal({
                       if (active) return;
                       if (!dirty || window.confirm('Discard unsaved changes?')) onSelectEntry(sib);
                     }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg font-mono-code text-xs truncate transition-colors ${
+                    className={`w-full text-left px-2 h-7 rounded-[5px] font-mono-code text-[11px] truncate transition-colors ${
                       active
-                        ? 'bg-[#1A2D4D] border border-blue-500/60 text-white font-bold'
-                        : 'text-slate-400 hover:bg-[#181E2C] hover:text-slate-200'
+                        ? 'bg-[#0B1A15] border border-[#00E599]/35 text-[#00E599] font-semibold'
+                        : 'text-zinc-400 hover:bg-[#16161B] hover:text-zinc-200 border border-transparent'
                     }`}
                   >
                     {active ? '● ' : '  '}
@@ -226,9 +227,9 @@ export function CodeEditorModal({
           )}
 
           {/* CodeMirror 6 Canvas */}
-          <div className="flex-1 min-w-0 overflow-auto bg-[#0B0E14]">
+          <div className="flex-1 min-w-0 overflow-auto bg-[#09090B]">
             {loading ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+              <div className="h-full flex items-center justify-center font-mono-code text-[11px] text-zinc-500">
                 Loading file contents...
               </div>
             ) : error ? (
@@ -248,19 +249,19 @@ export function CodeEditorModal({
                   autocompletion: true,
                   searchKeymap: true,
                 }}
-                className="h-full text-[13px] font-mono-code"
+                className="h-full text-[12.5px] font-mono-code"
               />
             )}
           </div>
         </div>
 
-        {/* Status Bar */}
-        <div className="h-9 px-4 bg-[#131722] border-t border-[#232B3E] flex items-center justify-between text-[11px] font-mono-code shrink-0">
-          <span className="text-emerald-400 truncate">
-            ● Optimistic Lock (ETag OK) • UTF-8 • {(fileData?.language || 'text').toUpperCase()}
+        {/* Compact 26px Status Bar */}
+        <div className="h-[26px] px-3.5 bg-[#0C0C0E] border-t border-[#1D1D22] flex items-center justify-between text-[10px] font-mono-code shrink-0">
+          <span className="text-[#00E599] truncate">
+            ● Optimistic Lock (ETag OK) · UTF-8 · {(fileData?.language || 'text').toUpperCase()}
           </span>
-          <span className="text-slate-400">
-            {formatBytes(content.length)} • {content.split('\n').length} lines
+          <span className="text-zinc-500">
+            {formatBytes(content.length)} · {content.split('\n').length} lines
           </span>
         </div>
       </div>

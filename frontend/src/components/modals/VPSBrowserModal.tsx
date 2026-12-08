@@ -523,12 +523,12 @@ export function VPSBrowserModal({
         if (e.target === e.currentTarget) handleCloseModal();
       }}
     >
-      <div className="w-full max-w-[1440px] h-[94vh] flex flex-col rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-[1440px] h-[94vh] flex flex-col rounded-lg bg-[var(--bg-sidebar)] border border-[var(--border-strong)] shadow-2xl overflow-hidden">
         {/* Top Browser Chrome */}
-        <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/80 flex flex-wrap items-center gap-2">
+        <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 mr-1">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-500 flex items-center justify-center text-white shadow-xs shrink-0">
-              <MonitorPlay className="w-4 h-4" />
+            <div className="w-6.5 h-6.5 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)] shrink-0">
+              <MonitorPlay className="w-3.5 h-3.5" />
             </div>
             <div className="hidden sm:block leading-tight">
               <div className="text-xs font-bold text-[var(--text-primary)]">VPS Browser</div>
@@ -575,7 +575,7 @@ export function VPSBrowserModal({
 
           {/* Address Bar */}
           <form onSubmit={handleNavigate} className="flex-1 min-w-[200px] flex items-center gap-1.5">
-            <div className="flex-1 flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] focus-within:border-blue-500">
+            <div className="flex-1 flex items-center gap-2 h-7.5 px-2.5 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] focus-within:border-[var(--accent)]">
               <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
               <input
                 type="text"
@@ -594,7 +594,7 @@ export function VPSBrowserModal({
             <button
               type="submit"
               disabled={launching || navBusy || !status?.available}
-              className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              className="h-7.5 px-2.5 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
             >
               {launching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3 h-3" />}
               {session ? 'Go' : 'Launch'}
@@ -647,15 +647,15 @@ export function VPSBrowserModal({
         {/* Main Split Body: Left Viewport + Right Captured Media Panel */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left: Interactive Remote Viewport */}
-          <div className="flex-1 min-w-0 min-h-[260px] flex flex-col bg-[#060913] border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-[260px] flex flex-col bg-[#050507] border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] overflow-hidden">
             {loadingStatus && !status ? (
               <div className="flex-1 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-                <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
                 Checking server browser availability...
               </div>
             ) : !status?.available ? (
               <div className="flex-1 flex items-center justify-center p-6">
-                <div className="max-w-md w-full rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-5 space-y-3 text-center">
+                <div className="max-w-md w-full rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-5 space-y-3 text-center">
                   <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
                     <Terminal className="w-5 h-5" />
                   </div>
@@ -678,7 +678,7 @@ export function VPSBrowserModal({
                           // ignore
                         }
                       }}
-                      className="px-2 py-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[11px] font-semibold text-blue-400 inline-flex items-center gap-1 shrink-0"
+                      className="px-2 py-1 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[11px] font-medium text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
                     >
                       {copiedCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                       {copiedCmd ? 'Copied' : 'Copy'}
@@ -690,7 +690,7 @@ export function VPSBrowserModal({
                   <button
                     type="button"
                     onClick={refreshStatus}
-                    className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    className="h-7.5 px-3 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Re-check Browser
@@ -699,8 +699,8 @@ export function VPSBrowserModal({
               </div>
             ) : !session ? (
               <div className="flex-1 flex items-center justify-center p-6">
-                <div className="max-w-lg w-full rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-6 space-y-4 text-center">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-blue-500/20 to-indigo-500/20 border border-blue-500/35 flex items-center justify-center text-blue-400">
+                <div className="max-w-lg w-full rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-5 space-y-3.5 text-center">
+                  <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
                     <MonitorPlay className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
@@ -717,12 +717,12 @@ export function VPSBrowserModal({
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
                       placeholder="https://example.com/watch/episode-1"
-                      className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-shell)] border border-[var(--border-strong)] focus:border-blue-500 text-xs font-mono-code text-[var(--text-primary)] focus:outline-none"
+                      className="flex-1 h-8.5 px-3 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] focus:border-[var(--accent)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={launching}
-                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+                      className="h-8.5 px-3.5 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
                     >
                       {launching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                       Launch VPS Browser
@@ -761,7 +761,7 @@ export function VPSBrowserModal({
                       />
                     ) : (
                       <div className="flex flex-col items-center gap-2 text-xs text-slate-400">
-                        <Loader2 className="w-5 h-5 animate-spin text-blue-400" />
+                        <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
                         <span>Rendering page on VPS...</span>
                       </div>
                     )}
@@ -786,7 +786,7 @@ export function VPSBrowserModal({
                       value={typeBoxText}
                       onChange={(e) => setTypeBoxText(e.target.value)}
                       placeholder="Type & send text to focused field on VPS screen..."
-                      className="flex-1 min-w-0 h-7 px-2 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                      className="flex-1 min-w-0 h-7 px-2 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                     />
                     <button
                       type="submit"
@@ -818,7 +818,7 @@ export function VPSBrowserModal({
             <div className="p-3 border-b border-[var(--border-subtle)] space-y-2 bg-[var(--bg-elevated)]/50">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                  <DownloadCloud className="w-3.5 h-3.5 text-blue-400" />
+                  <DownloadCloud className="w-3.5 h-3.5 text-[var(--accent)]" />
                   Captured Media ({items.length})
                 </span>
                 {items.length > 0 && (
@@ -837,7 +837,7 @@ export function VPSBrowserModal({
                 <select
                   value={destMount}
                   onChange={(e) => setDestMount(e.target.value)}
-                  className="h-8 px-2 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                  className="h-7.5 px-2 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 >
                   {writableMounts.length === 0 ? (
                     <option value="">No writable mount</option>
@@ -854,7 +854,7 @@ export function VPSBrowserModal({
                   value={destDir}
                   onChange={(e) => setDestDir(e.target.value)}
                   placeholder="/Movies"
-                  className="h-8 px-2 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                  className="h-7.5 px-2 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] text-xs font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -884,7 +884,7 @@ export function VPSBrowserModal({
                 value={customFilename}
                 onChange={(e) => setCustomFilename(e.target.value)}
                 placeholder="Optional custom filename (leave blank for auto title)"
-                className="w-full h-7 px-2 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-blue-500"
+                className="w-full h-7 px-2 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
 
@@ -916,7 +916,7 @@ export function VPSBrowserModal({
                         return (
                           <div
                             key={item.id}
-                            className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-blue-500/40 p-2.5 space-y-2"
+                            className="rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] p-2 space-y-1.5"
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-semibold text-[var(--text-primary)] truncate" title={item.url}>
@@ -958,7 +958,7 @@ export function VPSBrowserModal({
                               className={`w-full h-7 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${
                                 isSent
                                   ? 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-300'
-                                  : 'bg-blue-600 hover:bg-blue-500 text-white'
+                                  : 'bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)]'
                               }`}
                             >
                               {isBusy ? (
@@ -994,7 +994,7 @@ export function VPSBrowserModal({
                             const allSel = subs.every((s) => selectedSubIds.has(s.id));
                             setSelectedSubIds(allSel ? new Set() : new Set(subs.map((s) => s.id)));
                           }}
-                          className="text-blue-400 hover:underline normal-case font-semibold"
+                          className="text-[var(--accent)] hover:underline normal-case font-semibold"
                         >
                           Toggle all
                         </button>

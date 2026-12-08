@@ -271,7 +271,7 @@ export function ArchivePreview({
   if (loading && !info) {
     return (
       <div className="w-full h-[65vh] flex flex-col items-center justify-center gap-3 text-slate-300">
-        <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-7 h-7 border-2 border-[#00E599] border-t-transparent rounded-full animate-spin" />
         <span className="text-xs font-semibold">Reading archive contents...</span>
       </div>
     );
@@ -282,7 +282,7 @@ export function ArchivePreview({
       <div className="w-full h-[60vh] flex items-center justify-center p-6">
         <form
           onSubmit={handlePasswordSubmit}
-          className="w-full max-w-sm rounded-2xl border border-[#2E3952] bg-[#131722] p-6 space-y-4 shadow-2xl"
+          className="w-full max-w-sm rounded-lg border border-[#2A2A32] bg-[#0C0C0E] p-5 space-y-3.5 shadow-2xl"
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
@@ -306,7 +306,7 @@ export function ArchivePreview({
             value={passwordInput}
             onChange={(e) => setPasswordInput(e.target.value)}
             placeholder="Enter archive password..."
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0F19] border border-[#2E3952] focus:border-blue-500 focus:outline-none text-sm text-white placeholder-slate-500"
+            className="w-full h-9 px-3 rounded-md bg-[#09090B] border border-[#2A2A32] focus:border-[#00E599] focus:outline-none text-xs text-white placeholder-zinc-500"
           />
 
           <div className="flex items-center justify-end gap-2">
@@ -318,7 +318,7 @@ export function ArchivePreview({
                   setPendingAction(null);
                   setErrorMsg('');
                 }}
-                className="px-3.5 py-2 rounded-xl bg-[#181E2C] border border-[#2E3952] text-xs font-semibold text-slate-300 hover:bg-[#1E2538]"
+                className="h-8 px-3 rounded-md bg-[#111114] border border-[#2A2A32] text-xs font-medium text-zinc-300 hover:bg-[#18181D]"
               >
                 Cancel
               </button>
@@ -326,7 +326,7 @@ export function ArchivePreview({
             <button
               type="submit"
               disabled={!passwordInput || loading}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-bold text-white"
+              className="h-8 px-3.5 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-45 text-xs font-semibold text-[#09090B]"
             >
               {loading ? 'Unlocking...' : 'Unlock Archive'}
             </button>
@@ -347,9 +347,9 @@ export function ArchivePreview({
   }
 
   return (
-    <div className="relative flex flex-col w-full h-[74vh] bg-[#0B0F19] text-slate-100 select-none">
+    <div className="relative flex flex-col w-full h-[74vh] bg-[#09090B] text-zinc-100 select-none">
       {/* Top Archive Metadata & Action Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#111520] border-b border-[#232B3E] text-xs shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#0C0C0E] border-b border-[#1D1D22] text-xs shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/40 text-orange-300 font-mono-code text-[11px] font-bold uppercase">
             <Archive className="w-3 h-3" />
@@ -387,7 +387,7 @@ export function ArchivePreview({
       </div>
 
       {/* Breadcrumb + Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#0F131C] border-b border-[#232B3E] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[#09090B] border-b border-[#1D1D22] shrink-0">
         <div className="flex items-center gap-1 text-xs min-w-0 overflow-x-auto">
           <button
             onClick={() => {
@@ -396,8 +396,8 @@ export function ArchivePreview({
             }}
             className={`px-2 py-1 rounded-md font-semibold shrink-0 ${
               !currentDir && !searchQuery
-                ? 'bg-[#1A2D4D] text-blue-300'
-                : 'text-slate-300 hover:bg-[#181E2C]'
+                ? 'bg-[#0B1A15] text-[#00E599]'
+                : 'text-zinc-400 hover:bg-[#17171C]'
             }`}
           >
             Root
@@ -412,8 +412,8 @@ export function ArchivePreview({
                 }}
                 className={`px-2 py-1 rounded-md font-medium max-w-[160px] truncate ${
                   crumb.path === currentDir && !searchQuery
-                    ? 'bg-[#1A2D4D] text-blue-300 font-semibold'
-                    : 'text-slate-300 hover:bg-[#181E2C]'
+                    ? 'bg-[#0B1A15] text-[#00E599] font-semibold'
+                    : 'text-zinc-400 hover:bg-[#17171C]'
                 }`}
               >
                 {crumb.label}
@@ -429,7 +429,7 @@ export function ArchivePreview({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter inside archive..."
-            className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#131722] border border-[#232B3E] focus:border-blue-500 focus:outline-none text-xs text-slate-100 placeholder-slate-500"
+            className="w-full h-7 pl-7 pr-7 rounded-md bg-[#0C0C0E] border border-[#1D1D22] focus:border-[#00E599] focus:outline-none text-[11.5px] text-zinc-100 placeholder-zinc-500"
           />
           {searchQuery && (
             <button
@@ -454,7 +454,7 @@ export function ArchivePreview({
       {/* Archive Contents Table */}
       <div className="flex-1 overflow-auto">
         <table className="w-full text-left border-collapse text-xs">
-          <thead className="sticky top-0 z-10 bg-[#131722] border-b border-[#232B3E] text-[11px] uppercase tracking-wider text-slate-400">
+          <thead className="sticky top-0 z-10 bg-[#0C0C0E] border-b border-[#1D1D22] font-mono-code text-[9.5px] uppercase tracking-wider text-zinc-500">
             <tr>
               <th className="py-2 pl-4 pr-2 font-semibold">Name</th>
               <th className="py-2 px-2 font-semibold text-right w-24">Size</th>
@@ -463,14 +463,14 @@ export function ArchivePreview({
               <th className="py-2 pl-2 pr-4 font-semibold text-right w-28">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#1A2133]">
+          <tbody className="divide-y divide-[#15151A]">
             {currentDir && !searchQuery && (
               <tr
                 onClick={goUp}
-                className="hover:bg-[#161C2B] cursor-pointer text-slate-300 transition-colors"
+                className="hover:bg-[#15151A] cursor-pointer text-zinc-300 transition-colors"
               >
-                <td className="py-2.5 pl-4 pr-2 font-semibold flex items-center gap-2.5" colSpan={5}>
-                  <FolderUp className="w-4 h-4 text-blue-400 shrink-0" />
+                <td className="py-2 pl-4 pr-2 font-semibold flex items-center gap-2.5" colSpan={5}>
+                  <FolderUp className="w-3.5 h-3.5 text-[#00E599] shrink-0" />
                   <span>..</span>
                 </td>
               </tr>
@@ -497,7 +497,7 @@ export function ArchivePreview({
                         handlePreviewEntry(item);
                       }
                     }}
-                    className={`hover:bg-[#161C2B] transition-colors ${
+                    className={`hover:bg-[#15151A] transition-colors ${
                       item.isDir || canView ? 'cursor-pointer' : ''
                     }`}
                   >
@@ -541,7 +541,7 @@ export function ArchivePreview({
                               disabled={isBusy}
                               onClick={() => handlePreviewEntry(item)}
                               title="Preview file"
-                              className="p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:border-blue-500/60 hover:text-blue-300 text-slate-300 disabled:opacity-50"
+                              className="p-1 rounded-[5px] bg-[#111114] border border-[#26262E] hover:border-[#00E599]/50 hover:text-[#00E599] text-zinc-300 disabled:opacity-50"
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
@@ -550,7 +550,7 @@ export function ArchivePreview({
                             disabled={isBusy}
                             onClick={() => handleDownloadEntry(item)}
                             title="Download single file"
-                            className="p-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:border-emerald-500/60 hover:text-emerald-300 text-slate-300 disabled:opacity-50"
+                            className="p-1 rounded-[5px] bg-[#111114] border border-[#26262E] hover:border-[#00E599]/50 hover:text-[#00E599] text-zinc-300 disabled:opacity-50"
                           >
                             {isBusy ? (
                               <span className="block w-3.5 h-3.5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
@@ -571,12 +571,12 @@ export function ArchivePreview({
 
       {/* Inline Single-File Preview Overlay inside Archive Viewer */}
       {inlinePreview && (
-        <div className="absolute inset-0 z-30 bg-[#0B0F19] flex flex-col">
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-[#131722] border-b border-[#232B3E] shrink-0">
+        <div className="absolute inset-0 z-30 bg-[#09090B] flex flex-col">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-[#0C0C0E] border-b border-[#1D1D22] shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 onClick={clearInlinePreview}
-                className="px-2.5 py-1 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-xs font-semibold text-slate-200 flex items-center gap-1 shrink-0"
+                className="h-6.5 px-2 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-[11px] font-medium text-zinc-200 flex items-center gap-1 shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" /> Back
               </button>
@@ -596,7 +596,7 @@ export function ArchivePreview({
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1500);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#181E2C] border border-[#2E3952] hover:bg-[#1E2538] text-xs font-semibold text-slate-200 flex items-center gap-1"
+                  className="h-6.5 px-2.5 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] text-[11px] font-medium text-zinc-200 flex items-center gap-1"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   {copied ? 'Copied' : 'Copy'}
@@ -604,16 +604,16 @@ export function ArchivePreview({
               )}
               <button
                 onClick={() => handleDownloadEntry(inlinePreview.entry)}
-                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white flex items-center gap-1"
+                className="h-6.5 px-2.5 rounded-[5px] bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[11px] font-semibold text-[#09090B] flex items-center gap-1"
               >
                 <Download className="w-3.5 h-3.5" /> Download
               </button>
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-[#07090F] flex items-center justify-center p-4">
+          <div className="flex-1 overflow-auto bg-black flex items-center justify-center p-4">
             {inlinePreview.kind === 'text' && (
-              <pre className="w-full h-full overflow-auto rounded-xl bg-[#0F131C] border border-[#232B3E] p-4 font-mono-code text-xs text-slate-200 leading-relaxed whitespace-pre-wrap break-words select-text">
+              <pre className="w-full h-full overflow-auto rounded-lg bg-[#0C0C0E] border border-[#1D1D22] p-3.5 font-mono-code text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap break-words select-text">
                 {inlinePreview.text}
               </pre>
             )}

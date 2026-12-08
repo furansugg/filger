@@ -34,20 +34,21 @@ export function UploadDrawer() {
   if (totalItems === 0) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden">
-      {/* Header */}
+    <div className="fixed bottom-16 md:bottom-8 right-3 z-40 w-[320px] max-w-[calc(100vw-1.5rem)] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sidebar)] shadow-2xl overflow-hidden">
+      <div className="h-px w-full bg-[var(--accent)]/45" />
+      {/* Compact Header */}
       <div
         onClick={() => setUploadDrawerOpen(!uploadDrawerOpen)}
-        className="flex items-center justify-between px-3.5 py-2.5 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] cursor-pointer select-none"
+        className="flex items-center justify-between px-3 h-8 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] cursor-pointer select-none"
       >
-        <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
           {totalActive > 0 ? (
-            <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 text-[var(--accent)] animate-spin" />
           ) : (
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
           )}
           <span>
-            Transfers & Jobs {totalActive > 0 ? `• ${totalActive} active` : '• Complete'}
+            Transfers {totalActive > 0 ? `· ${totalActive} active` : '· Done'}
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -57,9 +58,9 @@ export function UploadDrawer() {
                 e.stopPropagation();
                 setActiveSection('downloads');
               }}
-              className="text-[10px] text-blue-400 hover:underline font-semibold px-1.5"
+              className="font-mono-code text-[10px] text-[var(--accent)] hover:underline px-1"
             >
-              Downloads
+              Queue
             </button>
           )}
           {uploads.some((u) => u.status === 'done' || u.status === 'error' || u.status === 'canceled') && (
@@ -68,17 +69,21 @@ export function UploadDrawer() {
                 e.stopPropagation();
                 clearCompletedUploads();
               }}
-              className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5"
+              className="font-mono-code text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1"
             >
               Clear
             </button>
           )}
-          {uploadDrawerOpen ? <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />}
+          {uploadDrawerOpen ? (
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          )}
         </div>
       </div>
 
       {uploadDrawerOpen && (
-        <div className="max-h-72 overflow-y-auto p-2.5 space-y-2">
+        <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-subtle)]/65 bg-[var(--bg-shell)]">
           {/* Remote Downloads (SSE) */}
           {visibleDownloads.map((d) => {
             const pct =
@@ -91,20 +96,20 @@ export function UploadDrawer() {
                     : 0;
             const canPause = d.status === 'running' && (d.resolvedEngine === 'http' || d.engine === 'http');
             return (
-              <div key={d.id} className="rounded-xl bg-[var(--bg-shell)] border border-[var(--border-subtle)] p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
-                    <DownloadCloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <div key={d.id} className="px-3 py-2 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] truncate">
+                    <DownloadCloud className="w-3 h-3 text-[var(--accent)] shrink-0" />
                     <span className="truncate">{d.filename || d.url}</span>
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
                     {d.status === 'done' ? (
-                      <span className="text-emerald-400 font-semibold text-[11px]">✓ Done</span>
+                      <span className="font-mono-code text-[var(--accent)] font-semibold text-[10px]">✓ Done</span>
                     ) : d.status === 'failed' || d.status === 'canceled' ? (
                       <XCircle className="w-3.5 h-3.5 text-rose-400" />
                     ) : (
                       <>
-                        <span className="font-mono-code text-[11px] font-bold text-blue-400">
+                        <span className="font-mono-code text-[10px] font-bold text-[var(--accent)]">
                           {d.status === 'paused' ? 'Paused' : `${pct}%`}
                         </span>
                         {canPause && (
@@ -113,16 +118,16 @@ export function UploadDrawer() {
                             className="text-[var(--text-muted)] hover:text-amber-400"
                             title="Pause download"
                           >
-                            <Pause className="w-3.5 h-3.5" />
+                            <Pause className="w-3 h-3" />
                           </button>
                         )}
                         {d.status === 'paused' && (
                           <button
                             onClick={() => api.downloadsResume(d.id).then((r) => upsertDownload(r.download)).catch(() => {})}
-                            className="text-[var(--text-muted)] hover:text-blue-400"
+                            className="text-[var(--text-muted)] hover:text-[var(--accent)]"
                             title="Resume download"
                           >
-                            <Play className="w-3.5 h-3.5" />
+                            <Play className="w-3 h-3" />
                           </button>
                         )}
                         <button
@@ -130,21 +135,21 @@ export function UploadDrawer() {
                           className="text-[var(--text-muted)] hover:text-rose-400"
                           title="Cancel download"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-3 h-3" />
                         </button>
                       </>
                     )}
                   </div>
                 </div>
                 {(d.status === 'running' || d.status === 'queued' || d.status === 'paused') && (
-                  <div className="h-1.5 rounded-full bg-[var(--bg-hover)] overflow-hidden">
+                  <div className="h-[3px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
                         d.status === 'paused'
-                          ? 'bg-amber-500'
+                          ? 'bg-amber-400'
                           : d.status === 'running' && d.totalBytes === 0 && pct === 0
-                            ? 'bg-emerald-500 w-1/3 animate-pulse'
-                            : 'bg-emerald-500'
+                            ? 'bg-[var(--accent)] w-1/3 animate-pulse'
+                            : 'bg-[var(--accent)]'
                       }`}
                       style={
                         d.status === 'running' && d.totalBytes === 0 && pct === 0
@@ -154,15 +159,15 @@ export function UploadDrawer() {
                     />
                   </div>
                 )}
-                <div className="text-[10px] text-[var(--text-muted)] truncate">
+                <div className="font-mono-code text-[9.5px] text-[var(--text-muted)] truncate">
                   {d.error ? (
                     <span className="text-rose-400">{d.error}</span>
                   ) : d.status === 'done' ? (
-                    `${formatBytes(d.downloadedBytes)} • Saved to ${d.targetDir}`
+                    `${formatBytes(d.downloadedBytes)} · ${d.targetDir}`
                   ) : (
                     `${formatBytes(d.downloadedBytes)}${d.totalBytes > 0 ? ` / ${formatBytes(d.totalBytes)}` : ''}${
-                      d.speedBps > 0 ? ` • ${formatBytes(d.speedBps)}/s` : ''
-                    }${d.etaSec > 0 ? ` • ETA ${formatDuration(d.etaSec)}` : ''}`
+                      d.speedBps > 0 ? ` · ${formatBytes(d.speedBps)}/s` : ''
+                    }${d.etaSec > 0 ? ` · ETA ${formatDuration(d.etaSec)}` : ''}`
                   )}
                 </div>
               </div>
@@ -171,22 +176,22 @@ export function UploadDrawer() {
 
           {/* Background Archive Jobs (SSE) */}
           {jobs.slice(0, 5).map((j) => (
-            <div key={j.id} className="rounded-xl bg-[var(--bg-shell)] border border-[var(--border-subtle)] p-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
-                  <Archive className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <div key={j.id} className="px-3 py-2 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] truncate">
+                  <Archive className="w-3 h-3 text-amber-400 shrink-0" />
                   {j.title}
                 </span>
-                <span className="font-mono-code text-[11px] font-bold text-blue-400 shrink-0">
+                <span className="font-mono-code text-[10px] font-bold text-[var(--accent)] shrink-0">
                   {j.status === 'done' ? '✓' : j.status === 'failed' ? '✕' : `${j.progress}%`}
                 </span>
               </div>
               {j.status === 'running' && (
-                <div className="h-1.5 rounded-full bg-[var(--bg-hover)] overflow-hidden">
-                  <div className="h-full bg-orange-500 rounded-full transition-all" style={{ width: `${j.progress}%` }} />
+                <div className="h-[3px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
+                  <div className="h-full bg-amber-400 rounded-full transition-all" style={{ width: `${j.progress}%` }} />
                 </div>
               )}
-              <div className="text-[10px] text-[var(--text-muted)] truncate">
+              <div className="font-mono-code text-[9.5px] text-[var(--text-muted)] truncate">
                 {j.error ? <span className="text-rose-400">{j.error}</span> : j.message || j.status}
               </div>
             </div>
@@ -196,40 +201,40 @@ export function UploadDrawer() {
           {uploads.map((u) => {
             const pct = u.totalBytes > 0 ? Math.min(100, Math.round((u.uploadedBytes / u.totalBytes) * 100)) : u.status === 'done' ? 100 : 0;
             return (
-              <div key={u.id} className="rounded-xl bg-[var(--bg-shell)] border border-[var(--border-subtle)] p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[var(--text-primary)] truncate">{u.fileName}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
+              <div key={u.id} className="px-3 py-2 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-[var(--text-primary)] truncate">↑ {u.fileName}</span>
+                  <div className="flex items-center gap-1 shrink-0">
                     {u.status === 'done' ? (
-                      <span className="text-emerald-400 font-semibold text-[11px]">✓ Done</span>
+                      <span className="font-mono-code text-[var(--accent)] font-semibold text-[10px]">✓ Done</span>
                     ) : u.status === 'error' || u.status === 'canceled' ? (
                       <XCircle className="w-3.5 h-3.5 text-rose-400" />
                     ) : (
                       <>
-                        <span className="font-mono-code text-[11px] font-bold text-blue-400">{pct}%</span>
+                        <span className="font-mono-code text-[10px] font-bold text-[var(--accent)]">{pct}%</span>
                         <button
                           onClick={() => cancelUploadTask(u.id)}
                           className="text-[var(--text-muted)] hover:text-rose-400"
                           title="Cancel upload"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-3 h-3" />
                         </button>
                       </>
                     )}
                   </div>
                 </div>
                 {(u.status === 'uploading' || u.status === 'queued') && (
-                  <div className="h-1.5 rounded-full bg-[var(--bg-hover)] overflow-hidden">
-                    <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                  <div className="h-[3px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
+                    <div className="h-full bg-[var(--accent)] rounded-full transition-all" style={{ width: `${pct}%` }} />
                   </div>
                 )}
-                <div className="text-[10px] text-[var(--text-muted)] truncate">
+                <div className="font-mono-code text-[9.5px] text-[var(--text-muted)] truncate">
                   {u.error ? (
                     <span className="text-rose-400">{u.error}</span>
                   ) : u.status === 'done' ? (
-                    `${formatBytes(u.totalBytes)} • Uploaded`
+                    `${formatBytes(u.totalBytes)} · Uploaded`
                   ) : (
-                    `Chunk ${u.chunkIndex}/${u.totalChunks} • ${formatBytes(u.speedBps)}/s • 16 MB chunks`
+                    `Chunk ${u.chunkIndex}/${u.totalChunks} · ${formatBytes(u.speedBps)}/s`
                   )}
                 </div>
               </div>

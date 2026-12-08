@@ -68,7 +68,7 @@ export function FileViewport({
     clipboard,
   } = useExplorerStore();
 
-  const [mobileFilter, setMobileFilter] = useState<'all' | FileCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | FileCategory>('all');
   const [osDragActive, setOsDragActive] = useState(false);
   const [dragTargetFolder, setDragTargetFolder] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -76,9 +76,9 @@ export function FileViewport({
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const visibleEntries =
-    mobileFilter === 'all'
+    categoryFilter === 'all'
       ? entries
-      : entries.filter((e) => (mobileFilter === 'image' ? e.category === 'image' : e.category === mobileFilter));
+      : entries.filter((e) => e.category === categoryFilter);
 
   const selectedEntries = entries.filter((e) => selectedPaths.includes(e.path));
   const selectedTotalSize = selectedEntries.reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0);
@@ -185,6 +185,15 @@ export function FileViewport({
 
   const sortIndicator = (col: typeof sortBy) => (sortBy === col ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '');
 
+  const filterChips = [
+    ['all', 'All'],
+    ['video', 'Video'],
+    ['image', 'Photos'],
+    ['subtitle', 'Subs'],
+    ['code', 'Code'],
+    ['archive', 'Archive'],
+  ] as const;
+
   return (
     <div
       className="flex-1 flex flex-col min-w-0 h-full bg-[var(--bg-main)] relative overflow-hidden"
@@ -196,60 +205,52 @@ export function FileViewport({
       }}
       onDrop={handleContainerDrop}
     >
-      {/* Mobile Filter Chips */}
-      <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)] overflow-x-auto bg-[var(--bg-main)] shrink-0">
-        {(
-          [
-            ['all', `All (${entries.length})`],
-            ['video', 'Videos'],
-            ['image', 'Photos'],
-            ['code', 'Code'],
-            ['pdf', 'Docs'],
-          ] as const
-        ).map(([key, label]) => (
+      {/* Mobile Compact Filter Strip */}
+      <div className="flex md:hidden items-center gap-1.5 px-3 h-8 border-b border-[var(--border-subtle)] overflow-x-auto bg-[var(--bg-main)] shrink-0">
+        {filterChips.map(([key, label]) => (
           <button
             key={key}
-            onClick={() => setMobileFilter(key)}
-            className={`px-3 py-1 rounded-full text-[11px] font-semibold shrink-0 border transition-colors ${
-              mobileFilter === key
-                ? 'bg-[var(--bg-selected)] text-blue-400 border-blue-500/50'
-                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+            onClick={() => setCategoryFilter(key)}
+            className={`px-2 py-0.5 rounded-[4px] text-[10.5px] font-medium shrink-0 transition-colors ${
+              categoryFilter === key
+                ? 'bg-[var(--cta-bg)] text-[var(--cta-fg)] font-semibold'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            {label}
+            {key === 'all' ? `All (${entries.length})` : label}
           </button>
         ))}
       </div>
 
-      {/* Desktop Selection & Action Bar */}
-      <div className="hidden md:flex items-center justify-between h-11 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/50 shrink-0 text-xs">
-        <div className="flex items-center gap-2">
+      {/* Desktop Compact 34px Selection, Action & Filter Bar */}
+      <div className="hidden md:flex items-center justify-between h-[34px] px-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/60 shrink-0 text-[11px] gap-3">
+        <div className="flex items-center gap-1.5 min-w-0">
           {selectedEntries.length > 0 ? (
             <>
-              <span className="px-2.5 py-1 rounded-md bg-[var(--bg-selected)] text-blue-500 dark:text-blue-300 border border-blue-500/40 font-semibold">
+              <span className="h-[22px] px-2 rounded-[5px] bg-[var(--bg-selected)] text-[var(--accent)] border border-[var(--accent-border)] font-mono-code text-[10px] font-bold flex items-center shrink-0">
                 {selectedEntries.length} selected
-                {selectedTotalSize > 0 ? ` • ${formatBytes(selectedTotalSize)}` : ''}
+                {selectedTotalSize > 0 ? ` · ${formatBytes(selectedTotalSize)}` : ''}
               </span>
               {selectedEntries.length === 1 && !selectedEntries[0].isDir && (
                 <button
                   onClick={() => onOpenPreview(selectedEntries[0])}
-                  className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold flex items-center gap-1.5"
+                  className="h-[22px] px-2 rounded-[5px] bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[10.5px] font-semibold flex items-center gap-1 transition-colors"
                 >
-                  <Play className="w-3 h-3" />
+                  <Play className="w-2.5 h-2.5 fill-current" />
                   {selectedEntries[0].category === 'video' ? 'Play' : 'Preview'}
                 </button>
               )}
               <button
                 onClick={onDownloadZip}
-                className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold flex items-center gap-1.5"
+                className="h-[22px] px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 transition-colors"
               >
                 <Download className="w-3 h-3" />
-                Download ZIP
+                Download
               </button>
               {permissions.write && (
                 <button
                   onClick={onCompress}
-                  className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold flex items-center gap-1.5"
+                  className="h-[22px] px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 transition-colors"
                 >
                   <Archive className="w-3 h-3" />
                   Zip
@@ -258,7 +259,7 @@ export function FileViewport({
               {selectedEntries.length === 1 && permissions.share && (
                 <button
                   onClick={() => onShare(selectedEntries[0])}
-                  className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold flex items-center gap-1.5"
+                  className="h-[22px] px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 transition-colors"
                 >
                   <Link2 className="w-3 h-3" />
                   Share
@@ -267,7 +268,7 @@ export function FileViewport({
               {permissions.delete && (
                 <button
                   onClick={onTrash}
-                  className="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-500/35 hover:bg-rose-500/25 text-rose-400 font-semibold flex items-center gap-1.5"
+                  className="h-[22px] px-2 rounded-[5px] bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500/20 text-rose-400 text-[10.5px] font-medium flex items-center gap-1 transition-colors"
                 >
                   <Trash2 className="w-3 h-3" />
                   Trash
@@ -275,16 +276,16 @@ export function FileViewport({
               )}
             </>
           ) : (
-            <span className="text-[var(--text-muted)]">
-              {entries.length} item{entries.length === 1 ? '' : 's'}
-              {permissions.write ? ' • Drag & drop files or folders here to upload' : ' • Read-only'}
+            <span className="font-mono-code text-[10.5px] text-[var(--text-muted)] truncate">
+              {visibleEntries.length} item{visibleEntries.length === 1 ? '' : 's'}
+              {permissions.write ? ' · Drop files or folders to upload' : ' · Read-only'}
             </span>
           )}
 
           {clipboard && permissions.write && (
             <button
               onClick={onPaste}
-              className="px-2.5 py-1 rounded-md bg-blue-600/20 border border-blue-500/40 text-blue-400 hover:bg-blue-600/30 font-semibold flex items-center gap-1.5"
+              className="h-[22px] px-2 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] hover:brightness-110 text-[10.5px] font-medium flex items-center gap-1 shrink-0"
             >
               <ClipboardPaste className="w-3 h-3" />
               Paste {clipboard.paths.length} ({clipboard.mode})
@@ -292,39 +293,64 @@ export function FileViewport({
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-          <button onClick={() => setSort(sortBy)} className="hover:text-[var(--text-primary)] font-semibold">
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Inline Quick Category Filter */}
+          <div className="hidden xl:flex items-center gap-0.5">
+            {filterChips.slice(0, 5).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setCategoryFilter(key)}
+                className={`h-5 px-2 rounded-[4px] text-[10px] font-medium transition-colors ${
+                  categoryFilter === key
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <span className="hidden xl:block w-px h-3.5 bg-[var(--border-subtle)]" />
+
+          <button
+            onClick={() => setSort(sortBy)}
+            className="font-mono-code text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+          >
             Sort: {sortBy.charAt(0).toUpperCase() + sortBy.slice(1)} {sortDir === 'asc' ? '↑' : '↓'}
           </button>
         </div>
       </div>
 
-      {/* Details List Column Headers (Desktop only) */}
+      {/* Compact 28px Details Column Headers (Desktop List Mode) */}
       {viewMode === 'list' && (
-        <div className="hidden md:flex items-center h-9 px-4 gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-shell)] text-[10px] font-bold tracking-wider text-[var(--text-muted)] uppercase shrink-0 select-none">
+        <div className="hidden md:flex items-center h-7 px-3.5 gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] font-mono-code text-[9.5px] font-semibold tracking-wider text-[var(--text-muted)] uppercase shrink-0 select-none">
           <button
             onClick={() => {
               if (selectedPaths.length === visibleEntries.length && visibleEntries.length > 0) clearSelection();
               else setSelection(visibleEntries.map((e) => e.path));
             }}
-            className={`w-4 h-4 rounded border flex items-center justify-center ${
+            aria-label="Select all"
+            className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center transition-colors ${
               selectedPaths.length > 0 && selectedPaths.length === visibleEntries.length
-                ? 'bg-blue-600 border-blue-600 text-white'
-                : 'border-[var(--border-strong)]'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[#09090B]'
+                : 'border-[var(--border-strong)] hover:border-[var(--text-secondary)]'
             }`}
           >
-            {selectedPaths.length > 0 && selectedPaths.length === visibleEntries.length && <Check className="w-3 h-3" />}
+            {selectedPaths.length > 0 && selectedPaths.length === visibleEntries.length && (
+              <Check className="w-2.5 h-2.5 stroke-[3]" />
+            )}
           </button>
           <button onClick={() => setSort('name')} className="flex-1 text-left hover:text-[var(--text-primary)]">
             Name{sortIndicator('name')}
           </button>
-          <button onClick={() => setSort('modified')} className="w-36 text-left hover:text-[var(--text-primary)]">
+          <button onClick={() => setSort('modified')} className="w-32 text-left hover:text-[var(--text-primary)]">
             Modified{sortIndicator('modified')}
           </button>
-          <button onClick={() => setSort('type')} className="w-28 text-left hover:text-[var(--text-primary)]">
+          <button onClick={() => setSort('type')} className="w-24 text-left hover:text-[var(--text-primary)]">
             Type{sortIndicator('type')}
           </button>
-          <button onClick={() => setSort('size')} className="w-24 text-right hover:text-[var(--text-primary)]">
+          <button onClick={() => setSort('size')} className="w-20 text-right hover:text-[var(--text-primary)]">
             Size{sortIndicator('size')}
           </button>
         </div>
@@ -334,30 +360,42 @@ export function FileViewport({
       <div
         ref={containerRef}
         onMouseDown={handleMouseDownCanvas}
-        className="flex-1 overflow-y-auto p-2.5 md:p-3 pb-24 md:pb-12 relative select-none"
+        className={`flex-1 overflow-y-auto relative select-none ${
+          viewMode === 'list' ? 'pb-16 md:pb-6' : 'p-2.5 md:p-3 pb-20 md:pb-8'
+        }`}
       >
         {loading ? (
-          <div className="space-y-2 p-2">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-12 rounded-xl bg-[var(--bg-hover)]/50 animate-pulse" />
+          <div className="divide-y divide-[var(--border-subtle)]/50">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+              <div key={i} className="h-[34px] px-3.5 flex items-center gap-3">
+                <div className="w-3.5 h-3.5 rounded bg-[var(--bg-hover)] animate-pulse" />
+                <div className="w-5 h-5 rounded bg-[var(--bg-hover)] animate-pulse" />
+                <div className="h-3 w-48 rounded bg-[var(--bg-hover)] animate-pulse" />
+                <div className="ml-auto h-3 w-16 rounded bg-[var(--bg-hover)] animate-pulse" />
+              </div>
             ))}
           </div>
         ) : visibleEntries.length === 0 ? (
-          <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center gap-3 text-[var(--text-muted)]">
-            <div className="w-16 h-16 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center">
-              <FolderOpen className="w-7 h-7 opacity-60" />
+          <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center gap-2.5 px-4 text-[var(--text-muted)]">
+            <div className="w-12 h-12 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center">
+              <FolderOpen className="w-5 h-5 opacity-60" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-[var(--text-primary)]">This folder is empty</p>
-              <p className="text-xs mt-1">
-                {permissions.write
-                  ? 'Drop files or folders anywhere here, or click Upload to add content.'
-                  : 'No readable items in this directory.'}
+              <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                {categoryFilter === 'all' ? 'This folder is empty' : `No ${categoryFilter} files here`}
+              </p>
+              <p className="text-[11.5px] mt-0.5">
+                {categoryFilter !== 'all'
+                  ? 'Try switching back to the All filter above.'
+                  : permissions.write
+                    ? 'Drop files or folders anywhere here, or click Upload.'
+                    : 'No readable items in this directory.'}
               </p>
             </div>
           </div>
         ) : viewMode === 'list' ? (
-          <div className="space-y-1">
+          /* Ultra-Compact Flat Hairline List Rows (34px desktop, 44px mobile) */
+          <div className="divide-y divide-[var(--border-subtle)]/55">
             {visibleEntries.map((entry, idx) => {
               const selected = selectedPaths.includes(entry.path);
               const cut = isCutItem(entry.path);
@@ -412,77 +450,127 @@ export function FileViewport({
                   onClick={(e) => handleRowClick(e, entry, idx)}
                   onDoubleClick={() => handleDoubleClick(entry)}
                   onContextMenu={(e) => handleContextMenu(e, entry, idx)}
-                  className={`group flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-xl md:rounded-lg cursor-pointer transition-colors border ${
-                    cut ? 'opacity-50' : ''
+                  className={`relative group flex items-center gap-3 px-3.5 h-[44px] md:h-[34px] cursor-pointer transition-colors ${
+                    cut ? 'opacity-45' : ''
                   } ${
                     isDropTarget
-                      ? 'bg-blue-500/20 border-blue-500'
+                      ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]'
                       : selected
-                        ? 'bg-[var(--bg-selected)] border-blue-500/50'
-                        : 'bg-[var(--bg-sidebar)] md:bg-transparent border-[var(--border-subtle)] md:border-transparent hover:bg-[var(--bg-hover)]'
+                        ? 'bg-[var(--bg-selected)]'
+                        : 'bg-transparent hover:bg-[var(--bg-hover)]'
                   }`}
                 >
+                  {/* Neon Mint 2px Left Selection Rail */}
+                  {selected && (
+                    <span className="pointer-events-none absolute left-0 top-0 bottom-0 w-[2px] bg-[var(--accent)]" />
+                  )}
+
                   {/* Desktop Checkbox */}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleSelect(entry.path, idx);
                     }}
-                    className={`hidden md:flex w-4 h-4 rounded border items-center justify-center shrink-0 ${
+                    aria-label={`Select ${entry.name}`}
+                    className={`hidden md:flex w-3.5 h-3.5 rounded-[3px] border items-center justify-center shrink-0 transition-colors ${
                       selected
-                        ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'border-[var(--border-strong)] opacity-60 group-hover:opacity-100'
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-[#09090B]'
+                        : 'border-[var(--border-strong)] opacity-45 group-hover:opacity-100'
                     }`}
                   >
-                    {selected && <Check className="w-3 h-3" />}
+                    {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                   </button>
 
-                  {/* Icon + Name + Badges */}
-                  <div className="flex-1 flex items-center gap-3 min-w-0">
-                    <FileIcon category={entry.category} ext={entry.ext} size="md" />
+                  {/* Icon + Name + Micro-Badges */}
+                  <div className="flex-1 flex items-center gap-2.5 min-w-0">
+                    <FileIcon category={entry.category} ext={entry.ext} size="xs" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span
-                          className={`text-[13px] truncate ${
+                          className={`text-[12px] truncate ${
                             selected || entry.isDir
                               ? 'font-semibold text-[var(--text-primary)]'
-                              : 'font-medium text-[var(--text-primary)]'
+                              : 'font-medium text-[var(--text-primary)]/95'
                           }`}
                         >
                           {entry.name}
                         </span>
                         {entry.category === 'video' && (
-                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/35 text-purple-400 font-mono-code text-[10px] font-bold shrink-0">
-                            HLS
+                          <span className="hidden sm:inline-flex px-1.5 py-[1px] rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] font-mono-code text-[8.5px] font-bold leading-tight shrink-0">
+                            DIRECT
                           </span>
                         )}
                         {entry.hasSubtitle && (
-                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono-code text-[10px] font-bold shrink-0">
+                          <span className="hidden sm:inline-flex px-1 py-[1px] rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] font-mono-code text-[8.5px] font-bold leading-tight shrink-0">
                             CC
                           </span>
                         )}
                         {cut && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-mono-code">
+                          <span className="px-1 py-[1px] rounded bg-amber-500/15 text-amber-400 text-[8.5px] font-mono-code font-bold leading-tight">
                             CUT
                           </span>
                         )}
                       </div>
                       {/* Mobile secondary meta line */}
-                      <div className="md:hidden text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      <div className="md:hidden font-mono-code text-[10px] text-[var(--text-muted)] truncate leading-tight mt-0.5">
+                        {!entry.isDir ? `${formatBytes(entry.size)} · ` : ''}
                         {categoryLabel(entry.category, entry.ext)}
-                        {!entry.isDir ? ` • ${formatBytes(entry.size)}` : ''} • {formatDate(entry.modTime)}
+                        {entry.hasSubtitle ? ' · CC' : ''} · {formatDate(entry.modTime)}
                       </div>
+                    </div>
+
+                    {/* Desktop Hover Quick Actions */}
+                    <div className="hidden md:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 pr-1">
+                      {!entry.isDir && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPreview(entry);
+                          }}
+                          title={entry.category === 'video' ? 'Direct Play' : 'Preview'}
+                          className="w-5 h-5 rounded bg-[var(--bg-active)] border border-[var(--border-strong)] hover:border-[var(--accent-border)] text-[var(--text-primary)] flex items-center justify-center"
+                        >
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                        </button>
+                      )}
+                      {permissions.share && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onShare(entry);
+                          }}
+                          title="Share Link"
+                          className="w-5 h-5 rounded bg-[var(--bg-active)] border border-[var(--border-strong)] hover:border-[var(--accent-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center"
+                        >
+                          <Link2 className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelection([entry.path], idx);
+                          onOpenContextMenu({ x: e.clientX, y: e.clientY, entry, mode: 'desktop' });
+                        }}
+                        title="More actions"
+                        className="w-5 h-5 rounded bg-[var(--bg-active)] border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center"
+                      >
+                        <MoreHorizontal className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
 
-                  {/* Desktop Columns */}
-                  <div className="hidden md:block w-36 text-xs text-[var(--text-secondary)] truncate">
+                  {/* Desktop Columns (Tabular Mono) */}
+                  <div className="hidden md:block w-32 font-mono-code text-[11px] text-[var(--text-muted)] truncate">
                     {formatDate(entry.modTime)}
                   </div>
-                  <div className="hidden md:block w-28 text-xs text-[var(--text-secondary)] truncate">
+                  <div className="hidden md:block w-24 text-[11px] text-[var(--text-muted)] truncate">
                     {categoryLabel(entry.category, entry.ext)}
                   </div>
-                  <div className="hidden md:block w-24 text-right font-mono-code text-xs text-[var(--text-secondary)]">
+                  <div
+                    className={`hidden md:block w-20 text-right font-mono-code text-[11px] ${
+                      selected ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
                     {entry.isDir ? '—' : formatBytes(entry.size)}
                   </div>
 
@@ -493,7 +581,7 @@ export function FileViewport({
                       setSelection([entry.path], idx);
                       onOpenContextMenu({ x: 0, y: 0, entry, mode: 'mobile' });
                     }}
-                    className="md:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                    className="md:hidden w-7 h-7 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] flex items-center justify-center shrink-0"
                     aria-label="Item actions"
                   >
                     <MoreHorizontal className="w-4 h-4" />
@@ -503,8 +591,8 @@ export function FileViewport({
             })}
           </div>
         ) : (
-          /* Media Grid View */
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 p-1">
+          /* Compact Dense Media Grid View (up to 6 cols on wide screens) */
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2.5">
             {visibleEntries.map((entry, idx) => {
               const selected = selectedPaths.includes(entry.path);
               const cut = isCutItem(entry.path);
@@ -524,15 +612,15 @@ export function FileViewport({
                   onClick={(e) => handleRowClick(e, entry, idx)}
                   onDoubleClick={() => handleDoubleClick(entry)}
                   onContextMenu={(e) => handleContextMenu(e, entry, idx)}
-                  className={`group rounded-2xl border p-2.5 cursor-pointer transition-all flex flex-col gap-2.5 ${
-                    cut ? 'opacity-50' : ''
+                  className={`group rounded-lg border p-1.5 cursor-pointer transition-colors flex flex-col gap-1.5 ${
+                    cut ? 'opacity-45' : ''
                   } ${
                     selected
-                      ? 'bg-[var(--bg-selected)] border-blue-500 ring-1 ring-blue-500/40'
-                      : 'bg-[var(--bg-sidebar)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      ? 'bg-[var(--bg-selected)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-sidebar)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <div className="relative aspect-[16/10] rounded-xl overflow-hidden bg-[var(--bg-shell)] border border-[var(--border-subtle)] flex items-center justify-center">
+                  <div className="relative aspect-[16/10] rounded-[6px] overflow-hidden bg-[var(--bg-shell)] border border-[var(--border-subtle)] flex items-center justify-center">
                     {entry.category === 'image' || entry.category === 'video' ? (
                       <>
                         <img
@@ -546,13 +634,13 @@ export function FileViewport({
                         />
                         {entry.category === 'video' && (
                           <>
-                            <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
-                              <div className="w-9 h-9 rounded-full bg-black/70 border border-white/40 flex items-center justify-center">
-                                <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                            <div className="absolute inset-0 bg-black/25 group-hover:bg-black/35 flex items-center justify-center transition-colors">
+                              <div className="w-8 h-8 rounded-full bg-black/75 border border-white/35 flex items-center justify-center">
+                                <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
                               </div>
                             </div>
-                            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-white font-mono-code text-[10px] font-bold">
-                              HLS
+                            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-[1px] rounded bg-[#091B14]/90 border border-[#00E599]/40 text-[#00E599] font-mono-code text-[8.5px] font-bold">
+                              DIRECT{entry.hasSubtitle ? ' · CC' : ''}
                             </span>
                           </>
                         )}
@@ -572,16 +660,22 @@ export function FileViewport({
                           mode: window.innerWidth < 768 ? 'mobile' : 'desktop',
                         });
                       }}
-                      className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-black/60 text-white opacity-90 md:opacity-0 md:group-hover:opacity-100 transition-opacity"
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded bg-black/70 border border-white/15 text-white opacity-90 md:opacity-0 md:group-hover:opacity-100 flex items-center justify-center transition-opacity"
                     >
                       <MoreHorizontal className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  <div className="px-0.5 min-w-0">
-                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">{entry.name}</div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {entry.isDir ? 'Folder' : `${formatBytes(entry.size)} • ${categoryLabel(entry.category, entry.ext)}`}
+                  <div className="px-1 pb-0.5 min-w-0">
+                    <div className="text-[11.5px] font-semibold text-[var(--text-primary)] truncate leading-snug">
+                      {entry.name}
+                    </div>
+                    <div
+                      className={`font-mono-code text-[9.5px] truncate mt-0.5 ${
+                        selected ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {entry.isDir ? 'Folder' : `${formatBytes(entry.size)} · ${categoryLabel(entry.category, entry.ext)}`}
                     </div>
                   </div>
                 </div>
@@ -599,17 +693,19 @@ export function FileViewport({
               width: Math.abs(marquee.x2 - marquee.x1),
               height: Math.abs(marquee.y2 - marquee.y1),
             }}
-            className="absolute pointer-events-none rounded border border-blue-500 bg-blue-500/15 z-20"
+            className="absolute pointer-events-none rounded border border-[var(--accent)] bg-[var(--accent-soft)] z-20"
           />
         )}
       </div>
 
       {/* Full-viewport OS Drag-and-Drop Upload Overlay */}
       {osDragActive && (
-        <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-blue-500 bg-blue-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 text-white pointer-events-none">
-          <UploadCloud className="w-12 h-12 text-blue-400" />
-          <div className="text-base font-bold">Drop files or folders to upload</div>
-          <div className="text-xs text-blue-200">Resumable 16 MB chunked upload • Cloudflare Tunnel safe</div>
+        <div className="absolute inset-2.5 z-40 rounded-lg border border-dashed border-[var(--accent)] bg-[#06120E]/90 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white pointer-events-none">
+          <UploadCloud className="w-9 h-9 text-[var(--accent)]" />
+          <div className="text-[13.5px] font-semibold">Drop files or folders to upload</div>
+          <div className="font-mono-code text-[11px] text-[var(--accent)]/85">
+            Resumable 16 MB chunked upload · Cloudflare Tunnel safe
+          </div>
         </div>
       )}
     </div>

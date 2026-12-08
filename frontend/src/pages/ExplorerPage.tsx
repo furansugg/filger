@@ -20,6 +20,7 @@ import { SharesView } from '../components/views/SharesView';
 import { TrashView } from '../components/views/TrashView';
 import { useExplorerStore } from '../stores/explorerStore';
 import { useToastStore } from '../stores/toastStore';
+import { formatBytes } from '../utils/format';
 
 interface ExplorerPageProps {
   user: User;
@@ -121,6 +122,17 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
   const activeDownloadCount = useMemo(
     () => downloads.filter((d) => d.status === 'running' || d.status === 'queued').length,
     [downloads],
+  );
+  const activeDownloadSpeed = useMemo(
+    () =>
+      downloads
+        .filter((d) => d.status === 'running')
+        .reduce((acc, d) => acc + (d.speedBps || 0), 0),
+    [downloads],
+  );
+  const folderTotalSize = useMemo(
+    () => entries.reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0),
+    [entries],
   );
 
   const refreshDir = useCallback(() => {
@@ -668,6 +680,48 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
           }
         }}
       />
+
+      {/* Compact 26px Desktop Console Status Bar */}
+      <footer className="hidden md:flex items-center justify-between h-[26px] px-3.5 shrink-0 bg-[var(--bg-shell)] border-t border-[var(--border-subtle)] font-mono-code text-[10px] text-[var(--text-muted)] select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-[var(--accent)] shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            {typeof window !== 'undefined' ? window.location.host : 'localhost'}
+          </span>
+          <span className="text-[var(--border-strong)]">|</span>
+          <span className="truncate">
+            {activeSection === 'files'
+              ? `${entries.length} item${entries.length === 1 ? '' : 's'}${folderTotalSize > 0 ? ` · ${formatBytes(folderTotalSize)}` : ''}${
+                  selectedPaths.length > 0 ? ` · ${selectedPaths.length} selected` : ''
+                }`
+              : activeSection === 'downloads'
+                ? `${downloads.length} download task${downloads.length === 1 ? '' : 's'}`
+                : activeSection === 'shares'
+                  ? `${(sharesQuery.data?.shares || []).filter((s) => !s.revokedAt).length} active share link(s)`
+                  : `${trashQuery.data?.items?.length || 0} item(s) in Recycle Bin`}
+          </span>
+          {currentMountObj && activeSection === 'files' && (
+            <>
+              <span className="text-[var(--border-strong)]">|</span>
+              <span>{currentMountObj.readOnly ? 'Sandbox RO' : 'Sandbox RW'}</span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <span>Direct Play Default</span>
+          {activeDownloadCount > 0 && (
+            <>
+              <span className="text-[var(--border-strong)]">|</span>
+              <span className="text-[var(--accent)]">
+                ↓ {activeDownloadCount} active{activeDownloadSpeed > 0 ? ` (${formatBytes(activeDownloadSpeed)}/s)` : ''}
+              </span>
+            </>
+          )}
+          <span className="text-[var(--border-strong)]">|</span>
+          <span>ASS Styled</span>
+        </div>
+      </footer>
 
       {/* Floating Chunked Upload & Background Jobs Drawer */}
       <UploadDrawer />

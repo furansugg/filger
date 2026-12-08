@@ -106,6 +106,14 @@ export function DownloadsView({
     return { all: downloads.length, active, done, failed };
   }, [downloads]);
 
+  const aggregateSpeed = useMemo(
+    () =>
+      downloads
+        .filter((d) => d.status === 'running')
+        .reduce((acc, d) => acc + (d.speedBps || 0), 0),
+    [downloads],
+  );
+
   const filtered = useMemo(() => {
     return downloads.filter((d) => {
       if (filter === 'active') return d.status === 'running' || d.status === 'queued' || d.status === 'paused';
@@ -200,247 +208,270 @@ export function DownloadsView({
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-[var(--bg-main)] overflow-hidden">
-      {/* Header */}
-      <div className="px-4 md:px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/50 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-              <DownloadCloud className="w-4 h-4 text-blue-400" />
-              Remote Downloads
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Fetch direct files, DASH/HLS streams, and media links on the server directly into your Filger folders.
-            </p>
-          </div>
+      {/* Compact Header Strip */}
+      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-main)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+          <h2 className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)] flex items-center gap-2 shrink-0">
+            <DownloadCloud className="w-4 h-4 text-[var(--accent)]" />
+            Remote Downloads
+          </h2>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {user.role === 'admin' && (
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-shell)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showAll}
-                  onChange={(e) => onToggleShowAll(e.target.checked)}
-                  className="accent-blue-500 rounded"
-                />
-                All Users
-              </label>
-            )}
-            <button
-              onClick={onRefresh}
-              title="Refresh downloads"
-              className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-            {counts.done + counts.failed > 0 && (
-              <button
-                onClick={handleClearFinished}
-                className="px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          {/* Compact Engine Readiness Pills */}
+          {status && (
+            <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[9.5px]">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] font-semibold">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                HTTP
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${
+                  status.ffmpegReady
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                }`}
               >
-                Clear Finished
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setVpsBrowserOpen(true)}
-              disabled={!writableMount}
-              className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-45"
-              title="Open interactive headless Chromium on your VPS to click Play & sniff IP-locked streams"
-            >
-              <MonitorPlay className="w-3.5 h-3.5" />
-              VPS Browser
-            </button>
-            <button
-              type="button"
-              onClick={() => setExtensionModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 hover:text-white text-xs font-semibold flex items-center gap-1.5"
-              title="Install Chrome / Edge / Brave / Firefox Media Grabber extension"
-            >
-              <Puzzle className="w-3.5 h-3.5" />
-              Browser Extension
-            </button>
-            <button
-              onClick={() => onOpenNewModal()}
-              disabled={!writableMount}
-              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-45"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New Download...
-            </button>
-          </div>
+                <span className={`w-1.5 h-1.5 rounded-full ${status.ffmpegReady ? 'bg-[var(--accent)]' : 'bg-amber-400'}`} />
+                FFmpeg {status.ffmpegReady ? (status.ffmpegVersion ? status.ffmpegVersion.split('-')[0] : 'Ready') : 'Missing'}
+              </span>
+              {status.ytdlpReady ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                  yt-dlp {status.ytdlpVersion || 'Ready'}
+                  {user.role === 'admin' && (
+                    <button
+                      type="button"
+                      disabled={installingYtdlp}
+                      onClick={handleInstallYtdlp}
+                      title="Update managed yt-dlp binary"
+                      className="ml-1 pl-1 border-l border-[var(--accent-border)] hover:underline inline-flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-2.5 h-2.5 ${installingYtdlp ? 'animate-spin' : ''}`} />
+                      {installingYtdlp ? '...' : 'Update'}
+                    </button>
+                  )}
+                </span>
+              ) : (
+                <>
+                  {user.role === 'admin' && (
+                    <button
+                      type="button"
+                      disabled={installingYtdlp}
+                      onClick={handleInstallYtdlp}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--cta-bg)] text-[var(--cta-fg)] font-semibold disabled:opacity-50"
+                    >
+                      {installingYtdlp ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <DownloadCloud className="w-2.5 h-2.5" />}
+                      {installingYtdlp ? 'Installing...' : 'Install yt-dlp'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowInstallTip((v) => !v)}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <Terminal className="w-2.5 h-2.5 text-sky-400" />
+                    CLI Tip
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Engine Readiness Strip */}
-        {status && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              Direct HTTP Ready
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-semibold ${
-                status.ffmpegReady
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                  : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${status.ffmpegReady ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-              DASH/HLS {status.ffmpegReady ? `FFmpeg ${status.ffmpegVersion || 'Ready'}` : 'FFmpeg Missing'}
-            </span>
-            {status.ytdlpReady ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                yt-dlp {status.ytdlpVersion || 'Ready'} • {status.concurrentFragments}× DASH/HLS
-                {user.role === 'admin' && (
-                  <button
-                    type="button"
-                    disabled={installingYtdlp}
-                    onClick={handleInstallYtdlp}
-                    title="Update managed yt-dlp binary to latest official release"
-                    className="ml-1 pl-1.5 border-l border-emerald-500/30 text-[10px] text-emerald-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-2.5 h-2.5 ${installingYtdlp ? 'animate-spin' : ''}`} />
-                    {installingYtdlp ? 'Updating...' : 'Update'}
-                  </button>
-                )}
-              </span>
-            ) : (
-              <>
-                {user.role === 'admin' && (
-                  <button
-                    type="button"
-                    disabled={installingYtdlp}
-                    onClick={handleInstallYtdlp}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-semibold shadow-xs disabled:opacity-60"
-                  >
-                    {installingYtdlp ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <DownloadCloud className="w-3 h-3" />
-                    )}
-                    {installingYtdlp ? 'Installing yt-dlp...' : 'Install yt-dlp (1-Click)'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowInstallTip((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-shell)] border border-[var(--border-strong)] hover:border-blue-500/50 text-[var(--text-secondary)] font-semibold"
-                >
-                  <Terminal className="w-3 h-3 text-sky-400" />
-                  yt-dlp CLI Tip
-                </button>
-              </>
-            )}
-            <span className="text-[var(--text-muted)] font-mono-code ml-auto hidden md:inline">
-              Max {status.maxConcurrent} concurrent •{' '}
-              {status.maxFileSizeMb > 0 ? `Limit ${(status.maxFileSizeMb / 1024).toFixed(status.maxFileSizeMb >= 1024 ? 1 : 2)} GB` : 'No size cap'}
-            </span>
-          </div>
-        )}
-
-        {showInstallTip && status && !status.ytdlpReady && (
-          <div className="rounded-xl bg-[var(--bg-shell)] border border-[var(--border-strong)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="space-y-0.5 min-w-0">
-              <div className="font-semibold text-[var(--text-primary)]">
-                Optional: Install <code className="font-mono-code text-sky-400">yt-dlp</code> on your VPS for YouTube, TikTok, IG, X &amp; 4× faster DASH/HLS
-              </div>
-              <code className="block font-mono-code text-[11px] text-emerald-400 truncate">$ {YTDLP_INSTALL_CMD}</code>
-            </div>
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          {user.role === 'admin' && (
+            <label className="h-7 inline-flex items-center gap-1.5 px-2 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showAll}
+                onChange={(e) => onToggleShowAll(e.target.checked)}
+                className="accent-emerald-500 rounded"
+              />
+              All Users
+            </label>
+          )}
+          <button
+            onClick={onRefresh}
+            title="Refresh downloads"
+            className="w-7 h-7 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {counts.done + counts.failed > 0 && (
             <button
-              type="button"
-              onClick={copyInstallCmd}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs font-semibold text-blue-400 flex items-center gap-1 shrink-0 self-start sm:self-center"
+              onClick={handleClearFinished}
+              className="h-7 px-2.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             >
-              {copiedTip ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedTip ? 'Copied' : 'Copy'}
+              Clear Finished
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={() => setVpsBrowserOpen(true)}
+            disabled={!writableMount}
+            className="h-7 px-2.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium flex items-center gap-1.5 disabled:opacity-45 transition-colors"
+            title="Open interactive headless Chromium on your VPS to click Play & sniff IP-locked streams"
+          >
+            <MonitorPlay className="w-3.5 h-3.5 text-sky-400" />
+            VPS Browser
+          </button>
+          <button
+            type="button"
+            onClick={() => setExtensionModalOpen(true)}
+            className="h-7 px-2.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium flex items-center gap-1.5 transition-colors"
+            title="Install Chrome / Edge / Brave / Firefox Media Grabber extension"
+          >
+            <Puzzle className="w-3.5 h-3.5 text-violet-400" />
+            Extension
+          </button>
+          <button
+            onClick={() => onOpenNewModal()}
+            disabled={!writableMount}
+            className="h-7 px-2.5 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Advanced
+          </button>
+        </div>
+      </div>
 
-        {/* Quick Paste URL Bar */}
-        <form onSubmit={handleQuickAdd} className="flex flex-col sm:flex-row gap-2">
-          <div className="flex-1 flex items-center gap-2 min-w-0 rounded-xl bg-[var(--bg-shell)] border border-[var(--border-strong)] focus-within:border-blue-500 px-3 h-10">
-            <DownloadCloud className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-            <input
-              type="url"
-              value={quickUrl}
-              onChange={(e) => setQuickUrl(e.target.value)}
-              placeholder="Paste direct file URL, .m3u8, .mpd, or video link..."
-              className="flex-1 min-w-0 bg-transparent text-xs font-mono-code text-[var(--text-primary)] focus:outline-none"
-            />
-            {writableMount && (
-              <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono-code text-[var(--text-muted)] shrink-0 max-w-[180px] truncate">
-                <FolderOpen className="w-3 h-3 text-amber-400 shrink-0" />
-                {writableMount.name}:{defaultPath || '/'}
-              </span>
-            )}
+      {showInstallTip && status && !status.ytdlpReady && (
+        <div className="px-4 py-2 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px]">
+          <div className="min-w-0">
+            <span className="text-[var(--text-secondary)]">Install yt-dlp on VPS: </span>
+            <code className="font-mono-code text-[var(--accent)]">$ {YTDLP_INSTALL_CMD}</code>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenNewModal(quickUrl.trim())}
-              disabled={!writableMount}
-              title="Inspect URL, pick quality, folder, or custom headers"
-              className="h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-45"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
-              Options
-            </button>
-            <button
-              type="submit"
-              disabled={!quickUrl.trim() || !writableMount || quickSubmitting}
-              className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
-            >
-              {quickSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
-              Download
-            </button>
-          </div>
-        </form>
+          <button
+            type="button"
+            onClick={copyInstallCmd}
+            className="h-6 px-2 rounded bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1 shrink-0 self-start sm:self-center"
+          >
+            {copiedTip ? <Check className="w-3 h-3 text-[var(--accent)]" /> : <Copy className="w-3 h-3" />}
+            {copiedTip ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
 
-        {/* Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      {/* Compact Quick Queue Bar */}
+      <form
+        onSubmit={handleQuickAdd}
+        className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex flex-col sm:flex-row gap-1.5 shrink-0"
+      >
+        <div className="flex-1 flex items-center gap-2 min-w-0 rounded-md bg-[var(--bg-shell)] border border-[var(--border-strong)] focus-within:border-[var(--accent)] px-2.5 h-7.5 transition-colors">
+          <DownloadCloud className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          <input
+            type="url"
+            value={quickUrl}
+            onChange={(e) => setQuickUrl(e.target.value)}
+            placeholder="Paste direct URL, .m3u8, .mpd, or video link..."
+            className="flex-1 min-w-0 bg-transparent text-[11.5px] font-mono-code text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          {writableMount && (
+            <span className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono-code text-[var(--text-muted)] shrink-0 max-w-[180px] truncate">
+              <FolderOpen className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+              {writableMount.name}:{defaultPath || '/'}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenNewModal(quickUrl.trim())}
+            disabled={!writableMount}
+            title="Probe quality, pick folder, subtitles, or custom headers"
+            className="h-7.5 px-2.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-45 transition-colors"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-[var(--text-secondary)]" />
+            Probe & Options
+          </button>
+          <button
+            type="submit"
+            disabled={!quickUrl.trim() || !writableMount || quickSubmitting}
+            className="h-7.5 px-3 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] hover:brightness-110 text-[var(--accent)] text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+          >
+            {quickSubmitting ? <Loader2 className="w-3 h-3 animate-spin" /> : <DownloadCloud className="w-3 h-3" />}
+            Queue Now
+          </button>
+        </div>
+      </form>
+
+      {/* Underlined Filter Tabs + Live Aggregate Speed */}
+      <div className="px-4 h-[34px] border-b border-[var(--border-subtle)] bg-[var(--bg-main)] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-4 h-full overflow-x-auto">
           {(
             [
               ['all', 'All', counts.all],
               ['active', 'Active', counts.active],
               ['done', 'Completed', counts.done],
-              ['failed', 'Failed / Canceled', counts.failed],
+              ['failed', 'Failed', counts.failed],
             ] as const
-          ).map(([id, label, count]) => (
-            <button
-              key={id}
-              onClick={() => setFilter(id)}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
-                filter === id
-                  ? 'bg-[var(--bg-selected)] text-blue-400 border border-blue-500/45'
-                  : 'bg-[var(--bg-shell)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {label}
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-code bg-black/15 dark:bg-white/10">
-                {count}
-              </span>
-            </button>
-          ))}
+          ).map(([id, label, count]) => {
+            const isSel = filter === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setFilter(id)}
+                className={`relative h-full flex items-center gap-1.5 text-[11.5px] shrink-0 transition-colors ${
+                  isSel
+                    ? 'text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] font-medium'
+                }`}
+              >
+                {label}
+                <span className="font-mono-code text-[10px] opacity-75">({count})</span>
+                {isSel && (
+                  <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden md:flex items-center gap-2 font-mono-code text-[10px] shrink-0">
+          {aggregateSpeed > 0 && (
+            <span className="text-[var(--accent)] font-semibold">
+              ● {formatBytes(aggregateSpeed)}/s aggregate
+            </span>
+          )}
+          {status && (
+            <span className="text-[var(--text-muted)]">
+              {aggregateSpeed > 0 ? ' · ' : ''}Max {status.maxConcurrent} workers
+              {status.maxFileSizeMb > 0
+                ? ` · Cap ${(status.maxFileSizeMb / 1024).toFixed(status.maxFileSizeMb >= 1024 ? 1 : 2)} GB`
+                : ''}
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Download Tasks List */}
-      <div className="flex-1 overflow-y-auto p-4 pb-24 md:pb-6">
+      {/* Desktop Column Headers */}
+      <div className="hidden lg:grid grid-cols-[minmax(0,1fr)_140px_240px_140px_110px] items-center h-7 px-4 gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] font-mono-code text-[9.5px] font-semibold tracking-wider text-[var(--text-muted)] uppercase shrink-0">
+        <div>Task / Target Path</div>
+        <div>Engine · Quality</div>
+        <div>Progress</div>
+        <div>Speed / ETA</div>
+        <div className="text-right">Actions</div>
+      </div>
+
+      {/* Compact Hairline Queue Table */}
+      <div className="flex-1 overflow-y-auto pb-20 md:pb-6">
         {loading && downloads.length === 0 ? (
-          <div className="p-8 text-center text-xs text-[var(--text-muted)]">Loading remote downloads...</div>
+          <div className="p-8 text-center font-mono-code text-[11px] text-[var(--text-muted)]">
+            Loading remote downloads...
+          </div>
         ) : filtered.length === 0 ? (
           <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-[var(--text-muted)] gap-2 px-4">
-            <DownloadCloud className="w-10 h-10 opacity-30" />
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
+            <div className="w-10 h-10 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center">
+              <DownloadCloud className="w-4 h-4 opacity-50" />
+            </div>
+            <p className="text-[13px] font-semibold text-[var(--text-primary)]">
               {downloads.length === 0 ? 'No remote downloads yet' : 'No downloads in this filter'}
             </p>
-            <p className="text-xs max-w-md">
-              Paste any HTTP/HTTPS file link, DASH (.mpd) / HLS (.m3u8) stream, or media URL above to save it straight into your sandboxed folders.
+            <p className="text-[11.5px] max-w-md">
+              Paste any HTTP/HTTPS file link, DASH (.mpd) / HLS (.m3u8) stream, or media URL above to download server-side on your VPS.
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5 max-w-5xl mx-auto">
+          <div className="divide-y divide-[var(--border-subtle)]/65">
             {filtered.map((task) => {
               const isActive = task.status === 'running' || task.status === 'queued';
               const isPaused = task.status === 'paused';
@@ -460,186 +491,208 @@ export function DownloadsView({
               return (
                 <div
                   key={task.id}
-                  className="rounded-xl bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] p-4 space-y-2.5"
+                  className={`relative px-4 py-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_140px_240px_140px_110px] lg:items-center gap-3 flex flex-col transition-colors ${
+                    task.status === 'running'
+                      ? 'bg-[var(--bg-selected)]/60'
+                      : task.status === 'failed'
+                        ? 'bg-rose-500/[0.04]'
+                        : 'hover:bg-[var(--bg-hover)]/60'
+                  }`}
                 >
-                  {/* Top Row: Title + Badges + Actions */}
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {task.status === 'running' && <Loader2 className="w-4 h-4 text-blue-400 animate-spin shrink-0" />}
-                        {task.status === 'queued' && <Clock className="w-4 h-4 text-sky-400 shrink-0" />}
-                        {isPaused && <Pause className="w-4 h-4 text-amber-400 shrink-0" />}
-                        {isDone && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-                        {task.status === 'failed' && <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />}
-                        {task.status === 'canceled' && <XCircle className="w-4 h-4 text-[var(--text-muted)] shrink-0" />}
+                  {/* 2px Left Status Rail */}
+                  {task.status === 'running' && (
+                    <span className="pointer-events-none absolute left-0 top-0 bottom-0 w-[2px] bg-[var(--accent)]" />
+                  )}
+                  {task.status === 'failed' && (
+                    <span className="pointer-events-none absolute left-0 top-0 bottom-0 w-[2px] bg-rose-400" />
+                  )}
+                  {isPaused && (
+                    <span className="pointer-events-none absolute left-0 top-0 bottom-0 w-[2px] bg-amber-400" />
+                  )}
 
-                        <span className="text-sm font-bold text-[var(--text-primary)] truncate max-w-[420px]">
-                          {task.filename || task.url}
+                  {/* Col 1: File / Target / URL */}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {task.status === 'running' && <Loader2 className="w-3.5 h-3.5 text-[var(--accent)] animate-spin shrink-0" />}
+                      {task.status === 'queued' && <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                      {isPaused && <Pause className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                      {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
+                      {task.status === 'failed' && <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                      {task.status === 'canceled' && <XCircle className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />}
+                      <span
+                        className={`text-[12px] font-semibold truncate ${
+                          task.status === 'failed' ? 'text-rose-300' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {task.filename || task.url}
+                      </span>
+                      {(task.subtitleLangs || task.subtitleUrl || (task.subtitleTargets && task.subtitleTargets.length > 0)) && (
+                        <span className="px-1 py-[1px] rounded font-mono-code text-[8.5px] font-bold bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] shrink-0">
+                          CC
                         </span>
-
-                        <span className="px-1.5 py-0.5 rounded font-mono-code text-[10px] font-bold bg-[var(--bg-shell)] border border-[var(--border-strong)] text-sky-400">
-                          {engineLabel(task.resolvedEngine || task.engine)}
-                        </span>
-
-                        {task.quality && task.quality !== 'best' && (
-                          <span className="px-1.5 py-0.5 rounded font-mono-code text-[10px] font-semibold bg-purple-500/15 border border-purple-500/30 text-purple-300">
-                            {task.quality}
-                          </span>
-                        )}
-
-                        {(task.subtitleLangs || task.subtitleUrl || (task.subtitleTargets && task.subtitleTargets.length > 0)) && (
-                          <span className="px-1.5 py-0.5 rounded font-mono-code text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                            CC
-                          </span>
-                        )}
-
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${
-                            task.status === 'running'
-                              ? 'bg-blue-500/15 text-blue-300'
-                              : task.status === 'queued'
-                                ? 'bg-sky-500/15 text-sky-300'
-                                : isPaused
-                                  ? 'bg-amber-500/15 text-amber-300'
-                                  : isDone
-                                    ? 'bg-emerald-500/15 text-emerald-400'
-                                    : task.status === 'failed'
-                                      ? 'bg-rose-500/15 text-rose-400'
-                                      : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'
-                          }`}
-                        >
-                          {task.status}
-                        </span>
-                      </div>
-
-                      <div className="text-[11px] font-mono-code text-sky-400 truncate">
-                        {task.mountName || task.mountId} • {task.resultPath || task.targetDir}
-                      </div>
-                      <div className="text-[11px] font-mono-code text-[var(--text-muted)] truncate">{task.url}</div>
+                      )}
                     </div>
-
-                    {/* Action Controls */}
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                      {canPause && (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => runAction(task.id, () => api.downloadsPause(task.id), 'Pause')}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/35 hover:bg-amber-500/25 text-amber-300 text-xs font-semibold flex items-center gap-1 disabled:opacity-45"
-                        >
-                          <Pause className="w-3.5 h-3.5" /> Pause
-                        </button>
-                      )}
-
-                      {isPaused && (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => runAction(task.id, () => api.downloadsResume(task.id), 'Resume')}
-                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-45"
-                        >
-                          <Play className="w-3.5 h-3.5" /> Resume
-                        </button>
-                      )}
-
-                      {(isActive || isPaused) && (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => runAction(task.id, () => api.downloadsCancel(task.id), 'Cancel')}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 hover:bg-rose-500/25 text-rose-400 text-xs font-semibold flex items-center gap-1 disabled:opacity-45"
-                        >
-                          <X className="w-3.5 h-3.5" /> Cancel
-                        </button>
-                      )}
-
-                      {isFailed && (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => runAction(task.id, () => api.downloadsRetry(task.id), 'Retry')}
-                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-45"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" /> Retry
-                        </button>
-                      )}
-
-                      {isDone && (
-                        <button
-                          onClick={() => onOpenInExplorer(task.mountId, task.targetDir, task.resultPath)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" /> Open in Explorer
-                        </button>
-                      )}
-
-                      {(isDone || isFailed) && (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => runAction(task.id, () => api.downloadsDelete(task.id), 'Remove')}
-                          title="Remove from download history (keeps saved file)"
-                          className="p-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-rose-500/15 hover:text-rose-400 text-[var(--text-muted)] disabled:opacity-45"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    <div className="font-mono-code text-[10px] text-[var(--text-muted)] truncate">
+                      {task.error ? (
+                        <span className="text-rose-400/90">{task.error}</span>
+                      ) : (
+                        <>
+                          <span className="text-[var(--text-secondary)]">
+                            {task.mountName || task.mountId}:{task.resultPath || task.targetDir}
+                          </span>
+                          {' · '}
+                          <span>{task.url}</span>
+                        </>
                       )}
                     </div>
                   </div>
 
-                  {/* Progress Bar */}
-                  {(isActive || isPaused) && (
-                    <div className="space-y-1">
-                      <div className="h-2 rounded-full bg-[var(--bg-hover)] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            isPaused
-                              ? 'bg-amber-500'
-                              : task.status === 'running' && task.totalBytes === 0 && pct === 0
-                                ? 'bg-blue-500/80 w-1/3 animate-pulse'
-                                : 'bg-gradient-to-r from-blue-500 to-sky-400'
-                          }`}
-                          style={
-                            task.status === 'running' && task.totalBytes === 0 && pct === 0
-                              ? undefined
-                              : { width: `${pct}%` }
-                          }
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-code text-[var(--text-secondary)]">
-                        <span>
-                          {formatBytes(task.downloadedBytes)}
-                          {task.totalBytes > 0 ? ` / ${formatBytes(task.totalBytes)}` : ''}
-                          {pct > 0 ? ` (${pct}%)` : ''}
-                        </span>
-                        <span className="text-[var(--text-muted)]">
-                          {task.status === 'running' && task.speedBps > 0 ? `${formatBytes(task.speedBps)}/s` : ''}
-                          {task.status === 'running' && task.etaSec > 0 ? ` • ETA ${formatDuration(task.etaSec)}` : ''}
-                          {task.status === 'queued' ? 'Waiting for worker slot...' : ''}
-                          {isPaused ? 'Paused (partial file preserved)' : ''}
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  {/* Col 2: Engine + Quality Pill */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono-code text-[9.5px] font-semibold border ${
+                        task.status === 'failed'
+                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                          : (task.resolvedEngine || task.engine) === 'ytdlp'
+                            ? 'bg-violet-500/12 border-violet-500/30 text-violet-300'
+                            : (task.resolvedEngine || task.engine) === 'ffmpeg' || (task.resolvedEngine || task.engine) === 'stream'
+                              ? 'bg-sky-500/12 border-sky-500/30 text-sky-300'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {engineLabel(task.resolvedEngine || task.engine)}
+                      {task.quality && task.quality !== 'best' ? ` · ${task.quality}` : ''}
+                    </span>
+                  </div>
 
-                  {/* Footer Metadata / Error */}
-                  {task.error ? (
-                    <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300 break-words">
-                      {task.error}
-                    </div>
-                  ) : (
-                    !isActive &&
-                    !isPaused && (
-                      <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-2">
-                        {task.downloadedBytes > 0 && (
-                          <span className="font-mono-code text-[var(--text-secondary)]">
-                            {formatBytes(task.downloadedBytes)}
+                  {/* Col 3: Progress / Status */}
+                  <div className="min-w-0">
+                    {isActive || isPaused ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 font-mono-code text-[10px]">
+                          <span className={`font-bold ${isPaused ? 'text-amber-400' : 'text-[var(--accent)]'}`}>
+                            {pct > 0 ? `${pct}%` : task.status === 'queued' ? 'Queued' : '...'}
                           </span>
-                        )}
-                        <span>•</span>
-                        <span>
-                          {task.completedAt
-                            ? `Completed ${formatDate(task.completedAt)}`
-                            : `Updated ${formatDate(task.updatedAt || task.createdAt)}`}
-                        </span>
+                          <span className="text-[var(--text-secondary)] truncate">
+                            {formatBytes(task.downloadedBytes)}
+                            {task.totalBytes > 0 ? ` / ${formatBytes(task.totalBytes)}` : ''}
+                          </span>
+                        </div>
+                        <div className="h-[3.5px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              isPaused
+                                ? 'bg-amber-400'
+                                : task.status === 'running' && task.totalBytes === 0 && pct === 0
+                                  ? 'bg-[var(--accent)] w-1/3 animate-pulse'
+                                  : 'bg-[var(--accent)]'
+                            }`}
+                            style={
+                              task.status === 'running' && task.totalBytes === 0 && pct === 0
+                                ? undefined
+                                : { width: `${pct}%` }
+                            }
+                          />
+                        </div>
                       </div>
-                    )
-                  )}
+                    ) : isDone ? (
+                      <div className="font-mono-code text-[10.5px] text-[var(--accent)] font-medium">
+                        ● Completed{task.downloadedBytes > 0 ? ` · ${formatBytes(task.downloadedBytes)}` : ''}
+                      </div>
+                    ) : (
+                      <div className="font-mono-code text-[10.5px] text-rose-400 font-medium capitalize">
+                        ✕ {task.status}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Col 4: Speed / ETA / Timestamp */}
+                  <div className="font-mono-code text-[10.5px]">
+                    {task.status === 'running' ? (
+                      <div>
+                        <div className="text-[var(--accent)] font-semibold">
+                          {task.speedBps > 0 ? `${formatBytes(task.speedBps)}/s` : 'Starting...'}
+                        </div>
+                        {task.etaSec > 0 && (
+                          <div className="text-[9.5px] text-[var(--text-muted)]">ETA {formatDuration(task.etaSec)}</div>
+                        )}
+                      </div>
+                    ) : task.status === 'queued' ? (
+                      <span className="text-[var(--text-muted)]">Waiting slot</span>
+                    ) : isPaused ? (
+                      <span className="text-amber-400">PAUSED</span>
+                    ) : (
+                      <span className="text-[var(--text-muted)] text-[10px]">
+                        {formatDate(task.completedAt || task.updatedAt || task.createdAt)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Col 5: Compact Actions */}
+                  <div className="flex items-center lg:justify-end gap-1 shrink-0">
+                    {canPause && (
+                      <button
+                        disabled={isBusy}
+                        onClick={() => runAction(task.id, () => api.downloadsPause(task.id), 'Pause')}
+                        title="Pause"
+                        className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-amber-500/40 text-amber-400 flex items-center justify-center disabled:opacity-40"
+                      >
+                        <Pause className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {isPaused && (
+                      <button
+                        disabled={isBusy}
+                        onClick={() => runAction(task.id, () => api.downloadsResume(task.id), 'Resume')}
+                        title="Resume"
+                        className="w-6.5 h-6.5 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center disabled:opacity-40"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                      </button>
+                    )}
+
+                    {(isActive || isPaused) && (
+                      <button
+                        disabled={isBusy}
+                        onClick={() => runAction(task.id, () => api.downloadsCancel(task.id), 'Cancel')}
+                        title="Cancel"
+                        className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-rose-500/40 hover:text-rose-400 text-[var(--text-muted)] flex items-center justify-center disabled:opacity-40"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {isFailed && (
+                      <button
+                        disabled={isBusy}
+                        onClick={() => runAction(task.id, () => api.downloadsRetry(task.id), 'Retry')}
+                        className="h-6.5 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Retry
+                      </button>
+                    )}
+
+                    {isDone && (
+                      <button
+                        onClick={() => onOpenInExplorer(task.mountId, task.targetDir, task.resultPath)}
+                        className="h-6.5 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent-border)] hover:text-[var(--accent)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 transition-colors"
+                      >
+                        <FolderOpen className="w-3 h-3" /> Open
+                      </button>
+                    )}
+
+                    {(isDone || isFailed) && (
+                      <button
+                        disabled={isBusy}
+                        onClick={() => runAction(task.id, () => api.downloadsDelete(task.id), 'Remove')}
+                        title="Remove from history (keeps saved file)"
+                        className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-rose-500/40 hover:text-rose-400 text-[var(--text-muted)] flex items-center justify-center disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
