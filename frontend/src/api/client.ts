@@ -13,6 +13,7 @@ import type {
   PermissionSet,
   SearchResult,
   ShareLink,
+  SubtitleFont,
   TextFileContent,
   TrashItem,
   TreeNode,
@@ -264,6 +265,15 @@ export const api = {
     if (raw) q.set('raw', '1');
     return `/api/v1/media/video/subtitles?${q.toString()}`;
   },
+  videoFontUrl: (mount: string, relPath: string, collectionIndex = 0) => {
+    const q = new URLSearchParams({ mount, path: relPath });
+    if (collectionIndex > 0) q.set('index', String(collectionIndex));
+    return `/api/v1/media/video/font?${q.toString()}`;
+  },
+  videoDiscoverFonts: (mount: string, path: string) =>
+    apiFetch<{ fonts: SubtitleFont[] }>(
+      `/api/v1/media/video/fonts?${new URLSearchParams({ mount, path }).toString()}`,
+    ),
   videoStop: (key: string, quality = '') =>
     fetch('/api/v1/media/video/stop', {
       method: 'POST',
@@ -447,6 +457,11 @@ export const api = {
     const q = new URLSearchParams({ path: relPath });
     if (raw) q.set('raw', '1');
     return `/api/v1/public/shares/${encodeURIComponent(token)}/video/subtitles?${q.toString()}`;
+  },
+  publicShareFontUrl: (token: string, relPath: string, collectionIndex = 0) => {
+    const q = new URLSearchParams({ path: relPath });
+    if (collectionIndex > 0) q.set('index', String(collectionIndex));
+    return `/api/v1/public/shares/${encodeURIComponent(token)}/video/font?${q.toString()}`;
   },
   publicShareVideoStop: (token: string, key: string, quality = '') =>
     fetch(`/api/v1/public/shares/${encodeURIComponent(token)}/video/stop`, {

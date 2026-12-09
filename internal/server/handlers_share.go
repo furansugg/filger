@@ -336,6 +336,15 @@ func (s *Server) handlePublicShareVideoInfo(w http.ResponseWriter, r *http.Reque
 		writeError(w, mapFSError(err), err.Error())
 		return
 	}
+	if s.cfg.Media.SidecarSubtitles {
+		boundaryRoot := filepath.Dir(absPath)
+		if sh.IsDir {
+			if shareRootAbs, _, rerr := filgerfs.ResolveSafePath(m.RootPath, sh.RelPath, m.FollowSymlinks); rerr == nil {
+				boundaryRoot = shareRootAbs
+			}
+		}
+		info.SubtitleFonts = media.DiscoverSubtitleFonts(absPath, cleanSub, boundaryRoot, info.Subtitles, nil)
+	}
 
 	qs := url.Values{"path": {cleanSub}}.Encode()
 	base := "/api/v1/public/shares/" + url.PathEscape(sh.Token)
@@ -437,6 +446,50 @@ func (s *Server) handlePublicShareSubtitle(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	serveSubtitle(w, r, absPath)
+}
+
+func (s *Server) handlePublicShareFont(w http.ResponseWriter, r *http.Request) {
+	sh, m, code, err := s.resolvePublicShare(r, true)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	fontPath := r.URL.Query().Get("path")
+	if !sh.IsDir {
+		// Allow only font files discovered for the shared video (within the shared video's folder/subfolders).
+		videoAbs, cleanVideo, verr := filgerfs.ResolveSafePath(m.RootPath, sh.RelPath, m.FollowSymlinks)
+		if verr != nil {
+			writeError(w, mapFSError(verr), verr.Error())
+			return
+		}
+		tracks := media.DiscoverSidecarSubtitles(videoAbs, cleanVideo)
+		fonts := media.DiscoverSubtitleFonts(videoAbs, cleanVideo, filepath.Dir(videoAbs), tracks, nil)
+		cleanRequested := path.Clean("/" + strings.TrimPrefix(fontPath, "/"))
+		matchedRel := ""
+		for _, f := range fonts {
+			if path.Clean("/"+strings.TrimPrefix(f.RelPath, "/")) == cleanRequested {
+				matchedRel = f.RelPath
+				break
+			}
+		}
+		if matchedRel == "" {
+			writeError(w, http.StatusNotFound, "font file unavailable")
+			return
+		}
+		fontAbs, _, ferr := filgerfs.ResolveSafePath(m.RootPath, matchedRel, m.FollowSymlinks)
+		if ferr != nil {
+			writeError(w, mapFSError(ferr), ferr.Error())
+			return
+		}
+		serveFont(w, r, fontAbs)
+		return
+	}
+	absPath, _, err := s.resolveShareTargetPath(m, sh, fontPath)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveFont(w, r, absPath)
 }
 
 func (s *Server) handlePublicShareHLSPlaylist(w http.ResponseWriter, r *http.Request) {

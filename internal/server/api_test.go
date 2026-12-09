@@ -209,3 +209,152 @@ func TestFullEndToEndAPIFlow(t *testing.T) {
 		t.Fatalf("expected >=5 audit log entries, got %d", auditRes.Total)
 	}
 }
+
+func TestSubtitleFontsAPIAndPublicShareIsolation(t *testing.T) {
+	tmp := t.TempDir()
+	mountDir := filepath.Join(tmp, "vault")
+	_ = os.MkdirAll(filepath.Join(mountDir, "Anime", "Ep01", "Fonts"), 0o755)
+	_ = os.MkdirAll(filepath.Join(mountDir, "Anime", "Fonts"), 0o755)
+	_ = os.MkdirAll(filepath.Join(mountDir, "OtherPack", "Fonts"), 0o755)
+
+	// Minimal valid SFNT binary header (fallback family name comes from filename).
+	minimalTTF := []byte{0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+	_ = os.WriteFile(filepath.Join(mountDir, "Anime", "Ep01", "Episode_01.mp4"), []byte("mp4"), 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "Anime", "Ep01", "Episode_01.ass"), []byte("[Script Info]\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "Anime", "Ep01", "Fonts", "GandhiSans-Regular.ttf"), minimalTTF, 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "Anime", "Fonts", "SeasonShared-Bold.otf"), append([]byte("OTTO"), minimalTTF[4:]...), 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "OtherPack", "ep01.ass"), []byte("[Script Info]\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "OtherPack", "Fonts", "PackFont.ttf"), minimalTTF, 0o644)
+	_ = os.WriteFile(filepath.Join(mountDir, "Anime", "Ep01", "secret.txt"), []byte("nope"), 0o644)
+
+	cfg := config.Default()
+	cfg.Storage.DataDir = filepath.Join(tmp, "data")
+	cfg.Media.TranscodeEnabled = false
+	cfg.Media.SidecarSubtitles = true
+	cfg.Normalize()
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	srv := server.New(cfg, database, nil)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+
+	postJSON := func(urlPath string, body any, csrf string) *http.Response {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", ts.URL+urlPath, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		if csrf != "" {
+			req.Header.Set("X-Filger-CSRF", csrf)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Setup admin + mount
+	resp := postJSON("/api/v1/auth/setup", map[string]string{
+		"username": "admin", "displayName": "Admin", "password": "AdminPassword123!",
+	}, "")
+	var setupRes struct{ CSRFToken string `json:"csrfToken"` }
+	_ = json.NewDecoder(resp.Body).Decode(&setupRes)
+	resp.Body.Close()
+
+	resp = postJSON("/api/v1/admin/mounts", map[string]any{
+		"id": "vault", "name": "Vault", "rootPath": mountDir,
+	}, setupRes.CSRFToken)
+	resp.Body.Close()
+
+	// 1. Authenticated video/info discovers both Ep01/Fonts and parent Anime/Fonts.
+	resp, err = client.Get(ts.URL + "/api/v1/media/video/info?mount=vault&path=/Anime/Ep01/Episode_01.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vInfo struct {
+		Video struct {
+			SubtitleFonts []struct {
+				RelPath string `json:"relPath"`
+			} `json:"subtitleFonts"`
+		} `json:"video"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&vInfo)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(vInfo.Video.SubtitleFonts) != 2 {
+		t.Fatalf("expected 2 discovered fonts for authenticated video/info, status=%d got=%+v", resp.StatusCode, vInfo.Video.SubtitleFonts)
+	}
+
+	// 2. Serve font file -> 200 font/ttf; non-font file -> 400.
+	resp, _ = client.Get(ts.URL + "/api/v1/media/video/font?mount=vault&path=/Anime/Ep01/Fonts/GandhiSans-Regular.ttf")
+	ct := resp.Header.Get("Content-Type")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || ct != "font/ttf" {
+		t.Fatalf("expected 200 font/ttf, got status=%d ct=%q", resp.StatusCode, ct)
+	}
+
+	resp, _ = client.Get(ts.URL + "/api/v1/media/video/font?mount=vault&path=/Anime/Ep01/secret.txt")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-font path, got %d", resp.StatusCode)
+	}
+
+	// 3. Discover fonts around manually chosen subtitle in /OtherPack/ep01.ass.
+	resp, _ = client.Get(ts.URL + "/api/v1/media/video/fonts?mount=vault&path=/OtherPack/ep01.ass")
+	var discRes struct {
+		Fonts []struct {
+			RelPath string `json:"relPath"`
+		} `json:"fonts"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&discRes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(discRes.Fonts) != 1 || discRes.Fonts[0].RelPath != "/OtherPack/Fonts/PackFont.ttf" {
+		t.Fatalf("expected /OtherPack/Fonts/PackFont.ttf, got status=%d fonts=%+v", resp.StatusCode, discRes.Fonts)
+	}
+
+	// 4. Single-file Public Share on /Anime/Ep01/Episode_01.mp4 MUST allow Ep01/Fonts/* and MUST block parent /Anime/Fonts/*!
+	resp = postJSON("/api/v1/shares", map[string]any{
+		"mount": "vault", "path": "/Anime/Ep01/Episode_01.mp4", "label": "Single Video",
+	}, setupRes.CSRFToken)
+	var shRes struct{ Share struct{ Token string `json:"token"` } `json:"share"` }
+	_ = json.NewDecoder(resp.Body).Decode(&shRes)
+	resp.Body.Close()
+
+	guest := &http.Client{}
+	gResp, _ := guest.Get(ts.URL + "/api/v1/public/shares/" + shRes.Share.Token + "/video/info")
+	var pubInfo struct {
+		Video struct {
+			SubtitleFonts []struct {
+				RelPath string `json:"relPath"`
+			} `json:"subtitleFonts"`
+		} `json:"video"`
+	}
+	_ = json.NewDecoder(gResp.Body).Decode(&pubInfo)
+	gResp.Body.Close()
+	if gResp.StatusCode != http.StatusOK || len(pubInfo.Video.SubtitleFonts) != 1 || pubInfo.Video.SubtitleFonts[0].RelPath != "/Anime/Ep01/Fonts/GandhiSans-Regular.ttf" {
+		t.Fatalf("expected single-file share to only expose video-local font, status=%d got=%+v", gResp.StatusCode, pubInfo.Video.SubtitleFonts)
+	}
+
+	gResp, _ = guest.Get(ts.URL + "/api/v1/public/shares/" + shRes.Share.Token + "/video/font?path=/Anime/Ep01/Fonts/GandhiSans-Regular.ttf")
+	gResp.Body.Close()
+	if gResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for allowed public share font, got %d", gResp.StatusCode)
+	}
+
+	gResp, _ = guest.Get(ts.URL + "/api/v1/public/shares/" + shRes.Share.Token + "/video/font?path=/Anime/Fonts/SeasonShared-Bold.otf")
+	gResp.Body.Close()
+	if gResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 blocking parent font outside single-file share, got %d", gResp.StatusCode)
+	}
+}

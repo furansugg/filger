@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/filger/filger/internal/auth"
 	filgerfs "github.com/filger/filger/internal/fs"
 	"github.com/filger/filger/internal/media"
 )
@@ -38,6 +39,9 @@ func (s *Server) handleVideoInfo(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, mapFSError(err), err.Error())
 		return
+	}
+	if s.cfg.Media.SidecarSubtitles {
+		info.SubtitleFonts = media.DiscoverSubtitleFonts(absPath, cleanVirtual, m.RootPath, info.Subtitles, s.makeMountReadChecker(r, m))
 	}
 
 	qParams := url.Values{}
@@ -132,6 +136,109 @@ func (s *Server) handleVideoSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveSubtitle(w, r, absPath)
+}
+
+func (s *Server) makeMountReadChecker(r *http.Request, m *auth.Mount) func(string) bool {
+	u := currentUser(r)
+	if u != nil && u.Role == "admin" {
+		return nil
+	}
+	return func(vp string) bool {
+		ps, err := s.auth.ResolvePermissions(r.Context(), u, m, vp)
+		return err == nil && ps.Read
+	}
+}
+
+func (s *Server) handleVideoFont(w http.ResponseWriter, r *http.Request) {
+	mountID := r.URL.Query().Get("mount")
+	vPath := r.URL.Query().Get("path")
+	m, ps, code, err := s.resolveMountAndPerm(r, mountID, vPath)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	if !ps.Read {
+		writeError(w, http.StatusForbidden, "read permission denied")
+		return
+	}
+	absPath, _, err := filgerfs.ResolveSafePath(m.RootPath, vPath, m.FollowSymlinks)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	serveFont(w, r, absPath)
+}
+
+func (s *Server) handleVideoDiscoverFonts(w http.ResponseWriter, r *http.Request) {
+	mountID := r.URL.Query().Get("mount")
+	vPath := r.URL.Query().Get("path")
+	m, ps, code, err := s.resolveMountAndPerm(r, mountID, vPath)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	if !ps.Read {
+		writeError(w, http.StatusForbidden, "read permission denied")
+		return
+	}
+	absPath, cleanVirtual, err := filgerfs.ResolveSafePath(m.RootPath, vPath, m.FollowSymlinks)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	st, err := os.Stat(absPath)
+	if err != nil {
+		writeError(w, mapFSError(err), err.Error())
+		return
+	}
+	fonts := media.DiscoverFontsAroundPath(absPath, cleanVirtual, m.RootPath, st.IsDir(), s.makeMountReadChecker(r, m))
+	if fonts == nil {
+		fonts = []media.SubtitleFont{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"fonts": fonts})
+}
+
+func serveFont(w http.ResponseWriter, r *http.Request, absPath string) {
+	ext := strings.ToLower(filepath.Ext(absPath))
+	if !media.IsSupportedFontExt(ext) {
+		writeError(w, http.StatusBadRequest, "unsupported font file")
+		return
+	}
+	info, err := os.Stat(absPath)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > 64*1024*1024 {
+		writeError(w, http.StatusNotFound, "font file unavailable")
+		return
+	}
+	if ext == ".ttc" || ext == ".otc" {
+		idx := 0
+		if rawIdx := strings.TrimSpace(r.URL.Query().Get("index")); rawIdx != "" {
+			parsed, perr := strconv.Atoi(rawIdx)
+			if perr != nil || parsed < 0 {
+				writeError(w, http.StatusBadRequest, "invalid font collection index")
+				return
+			}
+			idx = parsed
+		}
+		raw, rerr := os.ReadFile(absPath)
+		if rerr != nil {
+			writeError(w, http.StatusInternalServerError, rerr.Error())
+			return
+		}
+		extracted, xerr := media.ExtractTTCFont(raw, idx)
+		if xerr != nil {
+			writeError(w, http.StatusBadRequest, xerr.Error())
+			return
+		}
+		w.Header().Set("Content-Type", media.FontMimeType(ext, extracted))
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(extracted)
+		return
+	}
+
+	w.Header().Set("Content-Type", media.FontMimeType(ext, nil))
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, absPath)
 }
 
 func serveSubtitle(w http.ResponseWriter, r *http.Request, absPath string) {

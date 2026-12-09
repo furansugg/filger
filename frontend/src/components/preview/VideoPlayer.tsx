@@ -15,12 +15,14 @@ import {
   RotateCw,
   Settings,
   Subtitles,
+  Type,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { FileEntry, QualityOption, SubtitleTrack, TrickplayMeta, VideoInfo } from '../../api/types';
+import type { FileEntry, QualityOption, SubtitleFont, SubtitleTrack, TrickplayMeta, VideoInfo } from '../../api/types';
+import { extractAssFontNames, matchAssFonts, mergeSubtitleFonts, toCssFontFamilyString } from '../../utils/assFonts';
 import { formatBitrate, formatDuration } from '../../utils/format';
 
 interface VideoPlayerProps {
@@ -113,13 +115,25 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   const [activeSubId, setActiveSubId] = useState<string>('off');
   const [subMenuOpen, setSubMenuOpen] = useState(false);
   const [customSubtitles, setCustomSubtitles] = useState<SubtitleTrack[]>([]);
+  const [extraFonts, setExtraFonts] = useState<SubtitleFont[]>([]);
+  const [fontStatus, setFontStatus] = useState<{
+    requested: number;
+    matchedFamilies: number;
+    loadedFaces: number;
+    loadedNames: string[];
+    missingNames: string[];
+  } | null>(null);
   const [subPickerOpen, setSubPickerOpen] = useState(false);
+  const [pickerMode, setPickerMode] = useState<'subtitle' | 'fonts'>('subtitle');
   const [subPickerDir, setSubPickerDir] = useState('/');
   const [subPickerEntries, setSubPickerEntries] = useState<FileEntry[]>([]);
   const [subPickerLoading, setSubPickerLoading] = useState(false);
   const [subPickerError, setSubPickerError] = useState('');
+  const [loadingFontFolder, setLoadingFontFolder] = useState(false);
   const [assRenderMode, setAssRenderMode] = useState<'styled' | 'vtt'>('styled');
   const [assFallbackVtt, setAssFallbackVtt] = useState(false);
+  const fontBufferCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
+  const customSubFontsCacheRef = useRef<Map<string, SubtitleFont[]>>(new Map());
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -161,7 +175,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     setErrorMsg('');
     setFallbackNotice('');
     setCustomSubtitles([]);
+    setExtraFonts([]);
+    setFontStatus(null);
     setSubPickerOpen(false);
+    fontBufferCacheRef.current.clear();
+    customSubFontsCacheRef.current.clear();
     directFallbackTriedRef.current = '';
 
     const fetcher = publicShareToken
@@ -433,6 +451,11 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     return [...base, ...customSubtitles.filter((s) => !seen.has(s.relPath))];
   }, [info, customSubtitles]);
 
+  const allSubtitleFonts = useMemo(
+    () => mergeSubtitleFonts(info?.subtitleFonts, extraFonts),
+    [info, extraFonts],
+  );
+
   const activeSubtitle = useMemo(
     () => allSubtitles.find((s) => s.id === activeSubId) || null,
     [allSubtitles, activeSubId],
@@ -448,7 +471,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   }, []);
 
   const loadSubPickerDir = useCallback(
-    async (targetDir: string) => {
+    async (targetDir: string, mode: 'subtitle' | 'fonts' = 'subtitle') => {
       if (!mountId) return;
       setSubPickerLoading(true);
       setSubPickerError('');
@@ -458,6 +481,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         const filtered = (res.entries || []).filter((entry) => {
           if (entry.isDir) return true;
           const ext = (entry.ext || '').toLowerCase();
+          if (mode === 'fonts') {
+            return ext === '.ttf' || ext === '.otf' || ext === '.woff' || ext === '.woff2' || ext === '.ttc' || ext === '.otc';
+          }
           return ext === '.ass' || ext === '.ssa' || ext === '.srt' || ext === '.vtt';
         });
         setSubPickerEntries(filtered);
@@ -474,9 +500,42 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     if (!mountId || publicShareToken) return;
     setSubMenuOpen(false);
     setQualityMenuOpen(false);
+    setPickerMode('subtitle');
     setSubPickerOpen(true);
-    loadSubPickerDir(parentDirOfPath(filePath));
+    loadSubPickerDir(parentDirOfPath(filePath), 'subtitle');
   }, [mountId, publicShareToken, loadSubPickerDir, parentDirOfPath, filePath]);
+
+  const openFontPicker = useCallback(() => {
+    if (!mountId || publicShareToken) return;
+    setSubMenuOpen(false);
+    setQualityMenuOpen(false);
+    setPickerMode('fonts');
+    setSubPickerOpen(true);
+    loadSubPickerDir(parentDirOfPath(filePath), 'fonts');
+  }, [mountId, publicShareToken, loadSubPickerDir, parentDirOfPath, filePath]);
+
+  const handleUseFontFolder = useCallback(
+    async (targetDir: string) => {
+      if (!mountId || publicShareToken) return;
+      setLoadingFontFolder(true);
+      setSubPickerError('');
+      try {
+        const res = await api.videoDiscoverFonts(mountId, targetDir || '/');
+        const found = res.fonts || [];
+        if (found.length === 0) {
+          setSubPickerError('No .ttf / .otf / .woff / .woff2 / .ttc font files found in this folder.');
+          return;
+        }
+        setExtraFonts((prev) => mergeSubtitleFonts(prev, found));
+        setSubPickerOpen(false);
+      } catch (err) {
+        setSubPickerError(err instanceof Error ? err.message : 'Failed to scan font folder');
+      } finally {
+        setLoadingFontFolder(false);
+      }
+    },
+    [mountId, publicShareToken],
+  );
 
   const handlePickSubtitleFile = useCallback((entry: FileEntry) => {
     const ext = (entry.ext || '').toLowerCase().replace(/^\./, '');
@@ -509,7 +568,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     setAssFallbackVtt(false);
   }, [activeSubId]);
 
-  // Mount & sync Full Styled ASS/SSA renderer (assjs) with automatic WebVTT fallback
+  // Mount & sync Full Styled ASS/SSA renderer (assjs) with external font preloading & WebVTT fallback
   useEffect(() => {
     if (assInstanceRef.current) {
       try {
@@ -520,7 +579,10 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
       assInstanceRef.current = null;
     }
 
-    if (!useStyledAss || !activeSubtitle) return;
+    if (!useStyledAss || !activeSubtitle) {
+      setFontStatus(null);
+      return;
+    }
     const video = videoRef.current;
     const container = assContainerRef.current;
     if (!video || !container) return;
@@ -533,14 +595,133 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     let rafId: number | null = null;
     let detachReadyListeners: (() => void) | null = null;
     let detachSeekListener: (() => void) | null = null;
+    const registeredFontFaces: FontFace[] = [];
 
-    fetch(rawSubUrl, { credentials: 'include', signal: controller.signal })
-      .then((res) => {
+    const cleanupRegisteredFonts = () => {
+      if (typeof document !== 'undefined' && document.fonts) {
+        for (const face of registeredFontFaces) {
+          try {
+            document.fonts.delete(face);
+          } catch {
+            // ignore font cleanup error
+          }
+        }
+      }
+      registeredFontFaces.length = 0;
+    };
+
+    const fetchCustomSubFonts = async (): Promise<SubtitleFont[]> => {
+      if (!activeSubtitle.id.startsWith('custom:') || !mountId || publicShareToken) {
+        return [];
+      }
+      const cached = customSubFontsCacheRef.current.get(activeSubtitle.relPath);
+      if (cached) return cached;
+      try {
+        const res = await api.videoDiscoverFonts(mountId, activeSubtitle.relPath);
+        const found = res.fonts || [];
+        customSubFontsCacheRef.current.set(activeSubtitle.relPath, found);
+        return found;
+      } catch {
+        return [];
+      }
+    };
+
+    const preloadMatchedFonts = async (assContent: string, candidateFonts: SubtitleFont[]) => {
+      const requested = extractAssFontNames(assContent);
+      const matchRes = matchAssFonts(requested, candidateFonts);
+      if (matchRes.matched.length === 0 || typeof FontFace === 'undefined' || !document.fonts) {
+        return {
+          requested: requested.length,
+          matchedFamilies: 0,
+          loadedFaces: 0,
+          loadedNames: [] as string[],
+          missingNames: matchRes.missing,
+        };
+      }
+
+      const loadedFamilySet = new Set<string>();
+      let loadedFacesCount = 0;
+
+      const fetchFontBuffer = async (font: SubtitleFont): Promise<ArrayBuffer> => {
+        const cacheKey = `${font.relPath}#${font.collectionIndex || 0}`;
+        const cached = fontBufferCacheRef.current.get(cacheKey);
+        if (cached) return cached;
+
+        const fontUrl = publicShareToken
+          ? api.publicShareFontUrl(publicShareToken, font.relPath, font.collectionIndex || 0)
+          : api.videoFontUrl(mountId || '', font.relPath, font.collectionIndex || 0);
+        const res = await fetch(fontUrl, { credentials: 'include', signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        fontBufferCacheRef.current.set(cacheKey, buf);
+        return buf;
+      };
+
+      const loadJobs: Promise<void>[] = [];
+      for (const group of matchRes.matched) {
+        for (const font of group.fonts) {
+          loadJobs.push(
+            (async () => {
+              try {
+                const buf = await fetchFontBuffer(font);
+                if (controller.signal.aborted) return;
+                const face = new FontFace(toCssFontFamilyString(group.requestedName), buf.slice(0), {
+                  weight: String(font.weight || 400),
+                  style: font.italic ? 'italic' : 'normal',
+                });
+                const loaded = await face.load();
+                if (controller.signal.aborted) return;
+                document.fonts.add(loaded);
+                registeredFontFaces.push(loaded);
+                loadedFacesCount++;
+                loadedFamilySet.add(group.requestedName);
+              } catch (err) {
+                if (!controller.signal.aborted) {
+                  console.warn(`Failed to load subtitle font ${font.fileName}:`, err);
+                }
+              }
+            })(),
+          );
+        }
+      }
+
+      let timeoutId: number | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timeoutId = window.setTimeout(resolve, 8000);
+      });
+      await Promise.race([Promise.allSettled(loadJobs), timeoutPromise]);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+
+      const loadedNames = Array.from(loadedFamilySet);
+      const missingNames = requested.filter((name) => !loadedFamilySet.has(name));
+      return {
+        requested: requested.length,
+        matchedFamilies: loadedNames.length,
+        loadedFaces: loadedFacesCount,
+        loadedNames,
+        missingNames,
+      };
+    };
+
+    Promise.all([
+      fetch(rawSubUrl, { credentials: 'include', signal: controller.signal }).then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
-      })
-      .then((content) => {
+      }),
+      fetchCustomSubFonts(),
+    ])
+      .then(async ([content, customSubFonts]) => {
         if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) return;
+
+        // Preload matching custom font files BEFORE constructing ASS so assjs measures true font metrics.
+        const candidateFonts = mergeSubtitleFonts(allSubtitleFonts, customSubFonts);
+        const status = await preloadMatchedFonts(content, candidateFonts);
+        if (controller.signal.aborted || !videoRef.current || !assContainerRef.current) {
+          cleanupRegisteredFonts();
+          return;
+        }
+        setFontStatus(status);
+
         const v = videoRef.current;
         let mounted = false;
 
@@ -635,8 +816,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         }
         assInstanceRef.current = null;
       }
+      cleanupRegisteredFonts();
     };
-  }, [useStyledAss, activeSubtitle, mountId, publicShareToken]);
+  }, [useStyledAss, activeSubtitle, mountId, publicShareToken, allSubtitleFonts]);
 
   // Sync native HTML5 <track> mode (hidden whenever styled ASS overlay is active to prevent double captions)
   useEffect(() => {
@@ -920,8 +1102,21 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             {badgeText}
           </span>
           {allSubtitles.length > 0 && (
-            <span className="inline-flex px-2 py-0.5 rounded-[5px] bg-[#0B1E17] border border-[#00E599]/35 text-[#00E599] font-mono-code text-[10px] font-semibold">
-              {useStyledAss ? 'ASS Styled' : `CC (${allSubtitles.length})`}
+            <span
+              title={
+                useStyledAss && fontStatus && fontStatus.requested > 0
+                  ? `ASS fonts (${fontStatus.matchedFamilies}/${fontStatus.requested}): ${
+                      fontStatus.loadedNames.join(', ') || 'none'
+                    }${fontStatus.missingNames.length ? ` · Fallback: ${fontStatus.missingNames.join(', ')}` : ''}`
+                  : undefined
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[#0B1E17] border border-[#00E599]/35 text-[#00E599] font-mono-code text-[10px] font-semibold"
+            >
+              {useStyledAss
+                ? fontStatus && fontStatus.loadedFaces > 0
+                  ? `ASS Styled · ${fontStatus.loadedFaces} font${fontStatus.loadedFaces > 1 ? 's' : ''}`
+                  : 'ASS Styled'
+                : `CC (${allSubtitles.length})`}
             </span>
           )}
         </div>
@@ -1091,7 +1286,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
             } z-30 w-72 rounded-lg border border-[#2A2A32] bg-[#0C0C0E]/95 backdrop-blur-md p-2 shadow-2xl`}
           >
             <div className="px-2 pb-1.5 mb-1 border-b border-[#1D1D22] font-mono-code text-[9.5px] font-bold tracking-wider text-zinc-400 uppercase">
-              Subtitles (Auto + Subs/)
+              Subtitles (Auto + Subs/ + Fonts/)
             </div>
             <div className="max-h-56 overflow-y-auto space-y-0.5">
               <button
@@ -1158,60 +1353,104 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
               )}
             </div>
             {isAssTrack && (
-              <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] flex items-center justify-between px-1 text-[10.5px]">
-                <span className="text-zinc-500">ASS Mode</span>
-                <div className="inline-flex rounded-[5px] bg-[#09090B] border border-[#1D1D22] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssFallbackVtt(false);
-                      setAssRenderMode('styled');
-                    }}
-                    className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
-                      useStyledAss
-                        ? 'bg-[#0B1E17] border border-[#00E599]/45 text-[#00E599]'
-                        : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                    }`}
-                  >
-                    ASS Styled
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssRenderMode('vtt')}
-                    className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
-                      !useStyledAss
-                        ? 'bg-[#1C1C22] border border-[#2E2E36] text-white'
-                        : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                    }`}
-                  >
-                    Simple VTT
-                  </button>
+              <>
+                <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] flex items-center justify-between px-1 text-[10.5px]">
+                  <span className="text-zinc-500">ASS Mode</span>
+                  <div className="inline-flex rounded-[5px] bg-[#09090B] border border-[#1D1D22] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssFallbackVtt(false);
+                        setAssRenderMode('styled');
+                      }}
+                      className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
+                        useStyledAss
+                          ? 'bg-[#0B1E17] border border-[#00E599]/45 text-[#00E599]'
+                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                      }`}
+                    >
+                      ASS Styled
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAssRenderMode('vtt')}
+                      className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
+                        !useStyledAss
+                          ? 'bg-[#1C1C22] border border-[#2E2E36] text-white'
+                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                      }`}
+                    >
+                      Simple VTT
+                    </button>
+                  </div>
                 </div>
-              </div>
+                <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] flex items-center justify-between gap-2 px-1 text-[10.5px]">
+                  <span className="text-zinc-500 flex items-center gap-1 shrink-0">
+                    <Type className="w-3 h-3" />
+                    Fonts
+                  </span>
+                  <span
+                    title={
+                      fontStatus && fontStatus.requested > 0
+                        ? `Loaded: ${fontStatus.loadedNames.join(', ') || 'none'}${
+                            fontStatus.missingNames.length ? `\nFallback: ${fontStatus.missingNames.join(', ')}` : ''
+                          }`
+                        : `${allSubtitleFonts.length} font file(s) detected`
+                    }
+                    className={`font-mono-code text-[9.5px] font-semibold truncate ${
+                      fontStatus && fontStatus.loadedFaces > 0
+                        ? fontStatus.missingNames.length === 0
+                          ? 'text-[#00E599]'
+                          : 'text-amber-300'
+                        : allSubtitleFonts.length > 0
+                          ? 'text-zinc-300'
+                          : 'text-zinc-500'
+                    }`}
+                  >
+                    {useStyledAss && fontStatus
+                      ? fontStatus.loadedFaces > 0
+                        ? `${fontStatus.matchedFamilies}/${fontStatus.requested} loaded (${fontStatus.loadedFaces})`
+                        : allSubtitleFonts.length > 0
+                          ? `0/${fontStatus.requested} matched (${allSubtitleFonts.length} found)`
+                          : 'System fallback'
+                      : `${allSubtitleFonts.length} detected`}
+                  </span>
+                </div>
+              </>
             )}
             {!publicShareToken && mountId && (
-              <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22]">
+              <div className="mt-1.5 pt-1.5 border-t border-[#1D1D22] grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={openSubPicker}
-                  className="w-full flex items-center justify-center gap-1.5 px-2.5 h-7 rounded-[5px] bg-[#111114] hover:bg-[#17171C] border border-[#26262E] text-[11px] font-medium text-[#00E599]"
+                  className="flex items-center justify-center gap-1.5 px-2 h-7 rounded-[5px] bg-[#111114] hover:bg-[#17171C] border border-[#26262E] text-[10.5px] font-medium text-[#00E599]"
                 >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Load subtitle from folder...
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Load sub...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openFontPicker}
+                  className="flex items-center justify-center gap-1.5 px-2 h-7 rounded-[5px] bg-[#111114] hover:bg-[#17171C] border border-[#26262E] text-[10.5px] font-medium text-zinc-200 hover:text-[#00E599]"
+                >
+                  <Type className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Fonts dir...</span>
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* Manual Server Subtitle File Picker Overlay */}
+        {/* Manual Server Subtitle / Fonts Folder Picker Overlay */}
         {subPickerOpen && !publicShareToken && mountId && (
           <div className="absolute inset-0 z-40 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-lg border border-[#2A2A32] bg-[#0C0C0E] shadow-2xl overflow-hidden flex flex-col max-h-[82%]">
               <div className="h-px w-full bg-[#00E599]/50 shrink-0" />
               <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#09090B] border-b border-[#1D1D22]">
                 <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold text-zinc-100">Choose Subtitle File</div>
+                  <div className="text-[12.5px] font-semibold text-zinc-100">
+                    {pickerMode === 'fonts' ? 'Choose Subtitle Fonts Folder' : 'Choose Subtitle File'}
+                  </div>
                   <div className="font-mono-code text-[10px] text-zinc-500 truncate">{subPickerDir}</div>
                 </div>
                 <button
@@ -1227,12 +1466,23 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                 <button
                   type="button"
                   disabled={subPickerDir === '/' || subPickerLoading}
-                  onClick={() => loadSubPickerDir(parentDirOfPath(subPickerDir))}
+                  onClick={() => loadSubPickerDir(parentDirOfPath(subPickerDir), pickerMode)}
                   className="h-6.5 px-2 rounded-[5px] bg-[#111114] border border-[#26262E] hover:bg-[#18181D] disabled:opacity-40 text-[11px] font-medium text-zinc-200 flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3 h-3" /> Up
                 </button>
-                <span className="font-mono-code text-[9.5px] text-zinc-500">.ass · .ssa · .srt · .vtt</span>
+                {pickerMode === 'fonts' ? (
+                  <button
+                    type="button"
+                    disabled={loadingFontFolder || subPickerLoading}
+                    onClick={() => handleUseFontFolder(subPickerDir)}
+                    className="h-6.5 px-2.5 rounded-[5px] bg-[#0B1E17] border border-[#00E599]/50 hover:bg-[#0E291F] disabled:opacity-40 text-[11px] font-semibold text-[#00E599]"
+                  >
+                    {loadingFontFolder ? 'Scanning...' : 'Use This Folder'}
+                  </button>
+                ) : (
+                  <span className="font-mono-code text-[9.5px] text-zinc-500">.ass · .ssa · .srt · .vtt</span>
+                )}
               </div>
 
               <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
@@ -1242,7 +1492,9 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                   <div className="py-6 px-3 text-center text-xs text-rose-300">{subPickerError}</div>
                 ) : subPickerEntries.length === 0 ? (
                   <div className="py-8 text-center text-[11.5px] text-zinc-500">
-                    No folders or subtitle files here.
+                    {pickerMode === 'fonts'
+                      ? 'No subfolders or font files (.ttf/.otf/.woff/.woff2/.ttc) here.'
+                      : 'No folders or subtitle files here.'}
                   </div>
                 ) : (
                   subPickerEntries.map((entry) => {
@@ -1252,14 +1504,22 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                       <button
                         key={entry.path}
                         type="button"
-                        onClick={() =>
-                          entry.isDir ? loadSubPickerDir(entry.path) : handlePickSubtitleFile(entry)
-                        }
+                        onClick={() => {
+                          if (entry.isDir) {
+                            loadSubPickerDir(entry.path, pickerMode);
+                          } else if (pickerMode === 'fonts') {
+                            handleUseFontFolder(subPickerDir);
+                          } else {
+                            handlePickSubtitleFile(entry);
+                          }
+                        }}
                         className="w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-[5px] text-left text-[12px] text-zinc-200 hover:bg-[#17171C] transition-colors"
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           {entry.isDir ? (
                             <Folder className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : pickerMode === 'fonts' ? (
+                            <Type className="w-3.5 h-3.5 text-violet-300 shrink-0" />
                           ) : (
                             <Subtitles className="w-3.5 h-3.5 text-[#00E599] shrink-0" />
                           )}
@@ -1268,7 +1528,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
                         {!entry.isDir && (
                           <span
                             className={`px-1.5 py-[1px] rounded font-mono-code text-[9px] uppercase font-bold shrink-0 ${
-                              isAss
+                              isAss || pickerMode === 'fonts'
                                 ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
                                 : 'bg-zinc-800 text-zinc-400'
                             }`}

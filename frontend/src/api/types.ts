@@ -134,6 +134,19 @@ export interface SubtitleTrack {
   format: string;
 }
 
+export interface SubtitleFont {
+  id: string;
+  fileName: string;
+  relPath: string;
+  format: string;
+  collectionIndex?: number;
+  families: string[];
+  fullNames?: string[];
+  postScriptNames?: string[];
+  weight: number;
+  italic: boolean;
+}
+
 export interface VideoInfo {
   key: string;
   width: number;
@@ -150,6 +163,7 @@ export interface VideoInfo {
   segmentDurationSec: number;
   qualities: QualityOption[];
   subtitles: SubtitleTrack[];
+  subtitleFonts?: SubtitleFont[];
   trickplayAvailable: boolean;
 }
 

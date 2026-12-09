@@ -44,6 +44,7 @@ type VideoInfo struct {
 	SegmentDurationSec int             `json:"segmentDurationSec"`
 	Qualities          []QualityOption `json:"qualities"`
 	Subtitles          []SubtitleTrack `json:"subtitles"`
+	SubtitleFonts      []SubtitleFont  `json:"subtitleFonts"`
 	TrickplayAvailable bool            `json:"trickplayAvailable"`
 }
 
@@ -280,6 +281,7 @@ func (e *Engine) InspectVideo(ctx context.Context, absPath, virtualPath string) 
 			SegmentDurationSec: HLSSegmentDurationSec,
 			Qualities:          ComputeQualityLadder(0, 0, direct, false, false),
 			Subtitles:          subs,
+			SubtitleFonts:      []SubtitleFont{},
 			TrickplayAvailable: false,
 		}, nil
 	}
@@ -297,6 +299,7 @@ func (e *Engine) InspectVideo(ctx context.Context, absPath, virtualPath string) 
 			SegmentDurationSec: HLSSegmentDurationSec,
 			Qualities:          ComputeQualityLadder(0, 0, direct, false, false),
 			Subtitles:          subs,
+			SubtitleFonts:      []SubtitleFont{},
 			TrickplayAvailable: false,
 		}, nil
 	}
@@ -320,6 +323,7 @@ func (e *Engine) InspectVideo(ctx context.Context, absPath, virtualPath string) 
 		SegmentDurationSec: HLSSegmentDurationSec,
 		Qualities:          ComputeQualityLadder(pr.Height, pr.BitrateKbps, direct, remuxable, true),
 		Subtitles:          subs,
+		SubtitleFonts:      []SubtitleFont{},
 		TrickplayAvailable: e.trickplayOn && pr.Duration > 0,
 	}, nil
 }

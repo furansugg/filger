@@ -175,6 +175,18 @@ func DetectMime(name string, isDir bool) string {
 		return "application/x-subrip"
 	case ".vtt":
 		return "text/vtt"
+	case ".ass", ".ssa":
+		return "text/plain"
+	case ".ttf":
+		return "font/ttf"
+	case ".otf":
+		return "font/otf"
+	case ".woff":
+		return "font/woff"
+	case ".woff2":
+		return "font/woff2"
+	case ".ttc", ".otc":
+		return "font/collection"
 	case ".webp":
 		return "image/webp"
 	case ".yaml", ".yml":
