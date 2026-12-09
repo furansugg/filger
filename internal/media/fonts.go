@@ -91,22 +91,18 @@ func FontMimeType(ext string, extractedSFNT []byte) string {
 // isFontDirName recognizes common folder names used to store subtitle font packs.
 func isFontDirName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	switch lower {
-	case "fonts", "font", "attachments", "attachment",
-		"subfonts", "sub fonts", "sub_fonts", "sub-fonts",
-		"subfont", "sub font", "sub_font", "sub-font",
-		"subs fonts", "subs font", "subtitle fonts", "subtitle_fonts", "subtitle-fonts",
-		"fontpack", "font pack", "font_pack", "font-pack",
-		"fonts pack", "fonts_pack", "fonts-pack",
-		"font subs", "fonts subs", "typefaces":
+	if strings.Contains(lower, "font") {
 		return true
 	}
-	// Also match descriptive names containing "font"/"fonts" as a whole token (e.g. "Fonts [Ep01]", "Anime Fonts").
+	switch lower {
+	case "attachments", "attachment", "typefaces", "typeface":
+		return true
+	}
 	tokens := strings.FieldsFunc(lower, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
 	})
 	for _, tok := range tokens {
-		if tok == "font" || tok == "fonts" || tok == "subfonts" || tok == "fontpack" || tok == "attachments" {
+		if tok == "attachments" || tok == "attachment" || tok == "typefaces" {
 			return true
 		}
 	}
@@ -662,6 +658,18 @@ func parseSFNTTables(nameData, os2Data, headData []byte) parsedFontFace {
 					addUnique(&face.PostScriptNames, seenPS, val)
 				case 2, 17:
 					addUnique(&subfamilies, seenSub, val)
+				}
+			}
+
+			// Synthesize "<Family> <Subfamily>" into FullNames for subsetted fonts that omit NameID 4.
+			for _, fam := range face.Families {
+				for _, sub := range subfamilies {
+					if strings.EqualFold(sub, "regular") || strings.EqualFold(sub, "normal") {
+						continue
+					}
+					if !strings.Contains(strings.ToLower(fam), strings.ToLower(sub)) {
+						addUnique(&face.FullNames, seenFull, fam+" "+sub)
+					}
 				}
 			}
 		}

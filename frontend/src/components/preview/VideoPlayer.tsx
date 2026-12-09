@@ -132,7 +132,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
   const [loadingFontFolder, setLoadingFontFolder] = useState(false);
   const [assRenderMode, setAssRenderMode] = useState<'styled' | 'vtt'>('styled');
   const [assFallbackVtt, setAssFallbackVtt] = useState(false);
-  const fontBufferCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
+  const fontBufferCacheRef = useRef<Map<string, { buf: ArrayBuffer; mime: string }>>(new Map());
   const customSubFontsCacheRef = useRef<Map<string, SubtitleFont[]>>(new Map());
 
   const [playing, setPlaying] = useState(false);
@@ -595,19 +595,22 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     let rafId: number | null = null;
     let detachReadyListeners: (() => void) | null = null;
     let detachSeekListener: (() => void) | null = null;
-    const registeredFontFaces: FontFace[] = [];
+    let fontStyleEl: HTMLStyleElement | null = null;
+    const createdBlobUrls: string[] = [];
 
     const cleanupRegisteredFonts = () => {
-      if (typeof document !== 'undefined' && document.fonts) {
-        for (const face of registeredFontFaces) {
-          try {
-            document.fonts.delete(face);
-          } catch {
-            // ignore font cleanup error
-          }
+      if (fontStyleEl) {
+        fontStyleEl.remove();
+        fontStyleEl = null;
+      }
+      for (const url of createdBlobUrls) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore revoke error
         }
       }
-      registeredFontFaces.length = 0;
+      createdBlobUrls.length = 0;
     };
 
     const fetchCustomSubFonts = async (): Promise<SubtitleFont[]> => {
@@ -629,7 +632,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
     const preloadMatchedFonts = async (assContent: string, candidateFonts: SubtitleFont[]) => {
       const requested = extractAssFontNames(assContent);
       const matchRes = matchAssFonts(requested, candidateFonts);
-      if (matchRes.matched.length === 0 || typeof FontFace === 'undefined' || !document.fonts) {
+      if (matchRes.matched.length === 0 || typeof document === 'undefined') {
         return {
           requested: requested.length,
           matchedFamilies: 0,
@@ -639,10 +642,7 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         };
       }
 
-      const loadedFamilySet = new Set<string>();
-      let loadedFacesCount = 0;
-
-      const fetchFontBuffer = async (font: SubtitleFont): Promise<ArrayBuffer> => {
+      const fetchFontAsset = async (font: SubtitleFont): Promise<{ buf: ArrayBuffer; mime: string }> => {
         const cacheKey = `${font.relPath}#${font.collectionIndex || 0}`;
         const cached = fontBufferCacheRef.current.get(cacheKey);
         if (cached) return cached;
@@ -653,51 +653,125 @@ export function VideoPlayer({ mountId, filePath, fileName, publicShareToken }: V
         const res = await fetch(fontUrl, { credentials: 'include', signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
-        fontBufferCacheRef.current.set(cacheKey, buf);
-        return buf;
+        const mime = (res.headers.get('content-type') || 'font/ttf').split(';')[0].trim();
+        const asset = { buf, mime };
+        fontBufferCacheRef.current.set(cacheKey, asset);
+        return asset;
       };
 
-      const loadJobs: Promise<void>[] = [];
+      // Fetch unique matched font binaries in parallel and create Blob URLs for standard CSS @font-face rules.
+      // Using CSS @font-face guarantees 1:1 family-name matching with assjs's `font-family:"<fn>"` across
+      // Chrome, Firefox, and Safari (including spaces, leading digits, CJK, and `@` vertical font names).
+      const uniqueFonts = new Map<string, SubtitleFont>();
       for (const group of matchRes.matched) {
         for (const font of group.fonts) {
-          loadJobs.push(
-            (async () => {
-              try {
-                const buf = await fetchFontBuffer(font);
-                if (controller.signal.aborted) return;
-                const face = new FontFace(toCssFontFamilyString(group.requestedName), buf.slice(0), {
-                  weight: String(font.weight || 400),
-                  style: font.italic ? 'italic' : 'normal',
-                });
-                const loaded = await face.load();
-                if (controller.signal.aborted) return;
-                document.fonts.add(loaded);
-                registeredFontFaces.push(loaded);
-                loadedFacesCount++;
-                loadedFamilySet.add(group.requestedName);
-              } catch (err) {
-                if (!controller.signal.aborted) {
-                  console.warn(`Failed to load subtitle font ${font.fileName}:`, err);
-                }
-              }
-            })(),
-          );
+          uniqueFonts.set(font.id, font);
         }
       }
 
-      let timeoutId: number | null = null;
-      const timeoutPromise = new Promise<void>((resolve) => {
-        timeoutId = window.setTimeout(resolve, 8000);
-      });
-      await Promise.race([Promise.allSettled(loadJobs), timeoutPromise]);
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      const blobUrlByFontId = new Map<string, string>();
+      await Promise.allSettled(
+        Array.from(uniqueFonts.values()).map(async (font) => {
+          try {
+            const { buf, mime } = await fetchFontAsset(font);
+            if (controller.signal.aborted) return;
+            const blobUrl = URL.createObjectURL(new Blob([buf], { type: mime }));
+            createdBlobUrls.push(blobUrl);
+            blobUrlByFontId.set(font.id, blobUrl);
+          } catch (err) {
+            if (!controller.signal.aborted) {
+              console.warn(`Failed to fetch subtitle font ${font.fileName}:`, err);
+            }
+          }
+        }),
+      );
+
+      if (controller.signal.aborted) {
+        cleanupRegisteredFonts();
+        return {
+          requested: requested.length,
+          matchedFamilies: 0,
+          loadedFaces: 0,
+          loadedNames: [] as string[],
+          missingNames: requested,
+        };
+      }
+
+      const cssRules: string[] = [];
+      const loadChecks: { requestedName: string; descriptor: string }[] = [];
+
+      for (const group of matchRes.matched) {
+        const cssFamily = toCssFontFamilyString(group.requestedName);
+        for (const font of group.fonts) {
+          const blobUrl = blobUrlByFontId.get(font.id);
+          if (!blobUrl) continue;
+          const weight = font.weight || 400;
+          const style = font.italic ? 'italic' : 'normal';
+          cssRules.push(
+            `@font-face{font-family:${cssFamily};src:url("${blobUrl}");font-weight:${weight};font-style:${style};font-display:block;}`,
+          );
+          loadChecks.push({
+            requestedName: group.requestedName,
+            descriptor: `${style} ${weight} 16px ${cssFamily}`,
+          });
+        }
+      }
+
+      if (cssRules.length === 0) {
+        return {
+          requested: requested.length,
+          matchedFamilies: 0,
+          loadedFaces: 0,
+          loadedNames: [] as string[],
+          missingNames: requested,
+        };
+      }
+
+      const styleEl = document.createElement('style');
+      styleEl.setAttribute('data-filger-ass-fonts', '1');
+      styleEl.textContent = cssRules.join('\n');
+      document.head.appendChild(styleEl);
+      fontStyleEl = styleEl;
+
+      const loadedFamilySet = new Set<string>();
+      const loadedFaceSet = new Set<FontFace>();
+
+      if (document.fonts && typeof document.fonts.load === 'function') {
+        const loadJobs = loadChecks.map(async (chk) => {
+          try {
+            const faces = await document.fonts.load(chk.descriptor);
+            if (controller.signal.aborted) return;
+            for (const f of faces) {
+              if (f.status === 'loaded') {
+                loadedFaceSet.add(f);
+                loadedFamilySet.add(chk.requestedName);
+              }
+            }
+          } catch (err) {
+            if (!controller.signal.aborted) {
+              console.warn(`Failed to decode subtitle font ${chk.requestedName}:`, err);
+            }
+          }
+        });
+
+        let timeoutId: number | null = null;
+        const timeoutPromise = new Promise<void>((resolve) => {
+          timeoutId = window.setTimeout(resolve, 8000);
+        });
+        await Promise.race([Promise.allSettled(loadJobs), timeoutPromise]);
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+      } else {
+        for (const chk of loadChecks) {
+          loadedFamilySet.add(chk.requestedName);
+        }
+      }
 
       const loadedNames = Array.from(loadedFamilySet);
       const missingNames = requested.filter((name) => !loadedFamilySet.has(name));
       return {
         requested: requested.length,
         matchedFamilies: loadedNames.length,
-        loadedFaces: loadedFacesCount,
+        loadedFaces: loadedFaceSet.size || (loadedNames.length > 0 ? loadChecks.length : 0),
         loadedNames,
         missingNames,
       };
