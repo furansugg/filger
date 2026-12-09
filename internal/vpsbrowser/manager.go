@@ -110,11 +110,14 @@ type browserSession struct {
 	mu            sync.Mutex
 	pageURL       string
 	pageTitle     string
+	lastNavErr    string
 	blockPopups   bool
 	blockedPopups int
 	startedAt     time.Time
 	lastActiveAt  time.Time
 	closed        bool
+	exitDone      chan struct{}
+	getRecentLogs func() string
 
 	frameMu     sync.Mutex
 	frameSeq    uint64
@@ -476,7 +479,8 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	if baseDir == "" {
 		baseDir = filepath.Join(os.TempDir(), "filger-vpsbrowser")
 	}
-	profileDir := filepath.Join(baseDir, sessionID)
+	// Keep profileDir short so Chromium's SingletonSocket stays safely under Linux's 108-byte UNIX_PATH_MAX.
+	profileDir := filepath.Join(baseDir, "p-"+sessionID[:12])
 	if err := os.MkdirAll(profileDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create browser profile dir: %w", err)
 	}
@@ -487,6 +491,7 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		"--disable-dev-shm-usage",
 		"--disable-background-networking",
 		"--disable-background-timer-throttling",
+		"--disable-backgrounding-occluded-windows",
 		"--disable-renderer-backgrounding",
 		"--disable-extensions",
 		"--disable-sync",
@@ -494,9 +499,12 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		"--disable-default-apps",
 		"--disable-crash-reporter",
 		"--disable-breakpad",
+		"--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,PrivacySandboxSettings4",
 		"--metrics-recording-only",
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--password-store=basic",
+		"--use-mock-keychain",
 		"--mute-audio",
 		"--autoplay-policy=no-user-gesture-required",
 		fmt.Sprintf("--window-size=%d,%d", ViewportWidth, ViewportHeight),
@@ -515,6 +523,7 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	// Provide writable HOME/XDG directories inside profileDir on Unix so systemd ProtectSystem=strict
 	// or read-only user home folders never crash Chromium (.pki / .config / .cache).
 	snapBin := isSnapWrapper(binPath)
+	envOverrides := map[string]string{}
 	if runtime.GOOS != "windows" && !snapBin {
 		homeDir := filepath.Join(profileDir, "home")
 		cfgDir := filepath.Join(profileDir, "xdg-config")
@@ -522,11 +531,20 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 		_ = os.MkdirAll(homeDir, 0o750)
 		_ = os.MkdirAll(cfgDir, 0o750)
 		_ = os.MkdirAll(cacheDir, 0o750)
-		cmd.Env = overrideEnv(os.Environ(), map[string]string{
-			"HOME":            homeDir,
-			"XDG_CONFIG_HOME": cfgDir,
-			"XDG_CACHE_HOME":  cacheDir,
-		})
+		envOverrides["HOME"] = homeDir
+		envOverrides["XDG_CONFIG_HOME"] = cfgDir
+		envOverrides["XDG_CACHE_HOME"] = cacheDir
+	}
+	if hasProxyEnv() {
+		noProxy := ensureLoopbackNoProxy(os.Getenv("NO_PROXY"))
+		if noProxy == "" {
+			noProxy = ensureLoopbackNoProxy(os.Getenv("no_proxy"))
+		}
+		envOverrides["NO_PROXY"] = noProxy
+		envOverrides["no_proxy"] = noProxy
+	}
+	if len(envOverrides) > 0 {
+		cmd.Env = overrideEnv(os.Environ(), envOverrides)
 	}
 
 	// Capture stdout/stderr so we can instantly detect `DevTools listening on ws://...`
@@ -610,20 +628,23 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	}
 
 	now := time.Now().UTC()
+	exitDone := make(chan struct{})
 	sess := &browserSession{
-		id:           sessionID,
-		userID:       userID,
-		cmd:          cmd,
-		profileDir:   profileDir,
-		allowPrivate: m.cfg.AllowPrivateIPs,
-		pageURL:      startURL,
-		blockPopups:  blockPopups,
-		startedAt:    now,
-		lastActiveAt: now,
-		frameNotify:  make(chan struct{}),
-		reqCache:     make(map[string]*reqMeta),
-		items:        make([]CapturedMedia, 0, 16),
-		hostCache:    make(map[string]hostCacheEntry),
+		id:            sessionID,
+		userID:        userID,
+		cmd:           cmd,
+		profileDir:    profileDir,
+		allowPrivate:  m.cfg.AllowPrivateIPs,
+		pageURL:       startURL,
+		blockPopups:   blockPopups,
+		startedAt:     now,
+		lastActiveAt:  now,
+		exitDone:      exitDone,
+		getRecentLogs: getRecentLogs,
+		frameNotify:   make(chan struct{}),
+		reqCache:      make(map[string]*reqMeta),
+		items:         make([]CapturedMedia, 0, 16),
+		hostCache:     make(map[string]hostCacheEntry),
 	}
 
 	cdp, err := dialCDP(ctx, wsURL, sess.handleCDPEvent)
@@ -636,6 +657,7 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	// Monitor browser process exit so session state stays accurate.
 	go func() {
 		<-exitCh
+		close(exitDone)
 		sess.markClosed()
 	}()
 
@@ -645,6 +667,38 @@ func (m *Manager) launchChromium(ctx context.Context, binPath, userID, startURL 
 	}
 
 	return sess, nil
+}
+
+func hasProxyEnv() bool {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureLoopbackNoProxy(existing string) string {
+	parts := []string{}
+	seen := map[string]struct{}{}
+	for _, raw := range strings.Split(existing, ",") {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			parts = append(parts, p)
+		}
+	}
+	for _, req := range []string{"127.0.0.1", "localhost", "::1"} {
+		if _, ok := seen[req]; !ok {
+			seen[req] = struct{}{}
+			parts = append(parts, req)
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func overrideEnv(base []string, overrides map[string]string) []string {
@@ -741,46 +795,56 @@ func waitForBrowserWS(
 }
 
 func (s *browserSession) initializeTargets(ctx context.Context, startURL string) error {
-	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	initCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 
 	// Discover all targets so popup ad tabs can be blocked immediately.
 	_, _ = s.cdp.Call(initCtx, "", "Target.setDiscoverTargets", map[string]any{"discover": true})
 
-	// Locate initial page target (or create one).
-	res, err := s.cdp.Call(initCtx, "", "Target.getTargets", nil)
-	if err != nil {
-		return fmt.Errorf("Target.getTargets: %w", err)
+	// Snapshot any pre-existing page targets (such as Chrome's CLI initial about:blank tab).
+	var existingPageIDs []string
+	if res, err := s.cdp.Call(initCtx, "", "Target.getTargets", nil); err == nil {
+		var targets struct {
+			TargetInfos []struct {
+				TargetID string `json:"targetId"`
+				Type     string `json:"type"`
+			} `json:"targetInfos"`
+		}
+		_ = json.Unmarshal(res, &targets)
+		for _, ti := range targets.TargetInfos {
+			if ti.Type == "page" && ti.TargetID != "" {
+				existingPageIDs = append(existingPageIDs, ti.TargetID)
+			}
+		}
 	}
-	var targets struct {
-		TargetInfos []struct {
-			TargetID string `json:"targetId"`
-			Type     string `json:"type"`
-		} `json:"targetInfos"`
-	}
-	_ = json.Unmarshal(res, &targets)
 
+	// Explicitly create a fresh deterministic page target via Target.createTarget rather than
+	// racing Chrome --headless=new's asynchronously booting CLI about:blank tab.
 	var pageTargetID string
-	for _, ti := range targets.TargetInfos {
-		if ti.Type == "page" {
-			pageTargetID = ti.TargetID
-			break
-		}
-	}
-	if pageTargetID == "" {
-		created, cerr := s.cdp.Call(initCtx, "", "Target.createTarget", map[string]any{"url": "about:blank"})
-		if cerr != nil {
-			return fmt.Errorf("Target.createTarget: %w", cerr)
-		}
+	if created, cerr := s.cdp.Call(initCtx, "", "Target.createTarget", map[string]any{
+		"url":    "about:blank",
+		"width":  ViewportWidth,
+		"height": ViewportHeight,
+	}); cerr == nil {
 		var out struct {
 			TargetID string `json:"targetId"`
 		}
 		_ = json.Unmarshal(created, &out)
 		pageTargetID = out.TargetID
 	}
+	if pageTargetID == "" && len(existingPageIDs) > 0 {
+		pageTargetID = existingPageIDs[0]
+		existingPageIDs = existingPageIDs[1:]
+	}
+	if pageTargetID == "" {
+		return errors.New("unable to create or locate Chrome page target")
+	}
+
 	s.mu.Lock()
 	s.mainTargetID = pageTargetID
 	s.mu.Unlock()
+
+	_, _ = s.cdp.Call(initCtx, "", "Target.activateTarget", map[string]any{"targetId": pageTargetID})
 
 	attRes, err := s.cdp.Call(initCtx, "", "Target.attachToTarget", map[string]any{
 		"targetId": pageTargetID,
@@ -801,8 +865,16 @@ func (s *browserSession) initializeTargets(ctx context.Context, startURL string)
 	s.mu.Unlock()
 	mainSID := att.SessionID
 
-	// Configure page session: exact 1280x720 viewport, network sniffing, OOPIF iframe auto-attach, SSRF Fetch guard, screencast.
+	// Close leftover pre-existing blank targets after our primary target is active so Chrome stays focused on one tab.
+	for _, oldID := range existingPageIDs {
+		if oldID != "" && oldID != pageTargetID {
+			_, _ = s.cdp.Call(initCtx, "", "Target.closeTarget", map[string]any{"targetId": oldID})
+		}
+	}
+
+	// Configure page session: exact 1280x720 viewport, runtime, network sniffing, OOPIF iframe auto-attach, SSRF guard, screencast.
 	_, _ = s.cdp.Call(initCtx, mainSID, "Page.enable", nil)
+	_, _ = s.cdp.Call(initCtx, mainSID, "Runtime.enable", nil)
 	_, _ = s.cdp.Call(initCtx, mainSID, "Network.enable", map[string]any{"maxPostDataSize": 0})
 	_, _ = s.cdp.Call(initCtx, mainSID, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width":             ViewportWidth,
@@ -810,6 +882,7 @@ func (s *browserSession) initializeTargets(ctx context.Context, startURL string)
 		"deviceScaleFactor": 1,
 		"mobile":            false,
 	})
+	_, _ = s.cdp.Call(initCtx, mainSID, "Page.bringToFront", nil)
 	_, _ = s.cdp.Call(initCtx, mainSID, "Target.setAutoAttach", map[string]any{
 		"autoAttach":             true,
 		"waitForDebuggerOnStart": false,
@@ -830,6 +903,21 @@ func (s *browserSession) initializeTargets(ctx context.Context, startURL string)
 		"everyNthFrame": 1,
 	})
 
+	// Brief renderer-ready handshake so Page.navigate never races initial about:blank binding on Linux Chrome.
+	readyDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(readyDeadline) {
+		rctx, rcancel := context.WithTimeout(initCtx, 700*time.Millisecond)
+		_, rerr := s.cdp.Call(rctx, mainSID, "Runtime.evaluate", map[string]any{
+			"expression":    "document.readyState",
+			"returnByValue": true,
+		})
+		rcancel()
+		if rerr == nil {
+			break
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+
 	// Navigate asynchronously so slow streaming websites never block browser startup
 	// or tear down the VPS Browser session on a 15s HTTP/TLS commit delay.
 	if startURL != "" {
@@ -846,9 +934,70 @@ func (s *browserSession) navigateAsync(mainSID, targetURL string) {
 	}
 	nctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	_, _ = s.cdp.Call(nctx, mainSID, "Page.navigate", map[string]any{"url": targetURL})
+
+	_, _ = s.cdp.Call(nctx, mainSID, "Page.bringToFront", nil)
+
+	var lastErr string
+	for attempt := 0; attempt < 3; attempt++ {
+		if s.isClosed() {
+			return
+		}
+		res, err := s.cdp.Call(nctx, mainSID, "Page.navigate", map[string]any{"url": targetURL})
+		if err != nil {
+			lastErr = err.Error()
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+		var navOut struct {
+			ErrorText string `json:"errorText"`
+		}
+		_ = json.Unmarshal(res, &navOut)
+		if navOut.ErrorText != "" {
+			lastErr = navOut.ErrorText
+			if strings.EqualFold(navOut.ErrorText, "net::ERR_ABORTED") && attempt < 2 {
+				time.Sleep(250 * time.Millisecond)
+				continue
+			}
+		} else {
+			lastErr = ""
+		}
+		break
+	}
+
+	s.mu.Lock()
+	s.lastNavErr = lastErr
+	s.mu.Unlock()
+
 	go s.captureFallbackFrameAfter(800 * time.Millisecond)
 	go s.captureFallbackFrameAfter(2800 * time.Millisecond)
+
+	// Verify initial navigation didn't get silently dropped back to about:blank under --headless=new.
+	go func() {
+		time.Sleep(450 * time.Millisecond)
+		if s.isClosed() {
+			return
+		}
+		liveURL, liveTitle := s.refreshPageTitle()
+		if (liveURL == "" || liveURL == "about:blank") && liveTitle == "" && strings.HasPrefix(strings.ToLower(targetURL), "http") && s.currentURL() == targetURL {
+			rctx, rcancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer rcancel()
+			_, _ = s.cdp.Call(rctx, mainSID, "Page.bringToFront", nil)
+			if res, err := s.cdp.Call(rctx, mainSID, "Page.navigate", map[string]any{"url": targetURL}); err == nil {
+				var navOut struct {
+					ErrorText string `json:"errorText"`
+				}
+				_ = json.Unmarshal(res, &navOut)
+				if navOut.ErrorText != "" {
+					s.mu.Lock()
+					s.lastNavErr = navOut.ErrorText
+					s.mu.Unlock()
+				}
+			}
+			time.Sleep(500 * time.Millisecond)
+			s.refreshPageTitle()
+			go s.captureFallbackFrameAfter(300 * time.Millisecond)
+		}
+	}()
 }
 
 func (s *browserSession) getMainIDs() (targetID, sessionID string) {
@@ -1389,36 +1538,81 @@ func (s *browserSession) navigateHistory(ctx context.Context, delta int) error {
 	return err
 }
 
-func (s *browserSession) refreshPageTitle() {
+func (s *browserSession) refreshPageTitle() (liveURL string, liveTitle string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	res, err := s.cdp.Call(ctx, s.mainSessionID, "Runtime.evaluate", map[string]any{
-		"expression":    "document.title || ''",
+	_, sid := s.getMainIDs()
+	if sid == "" {
+		return "", ""
+	}
+	res, err := s.cdp.Call(ctx, sid, "Runtime.evaluate", map[string]any{
+		"expression":    "JSON.stringify({title: document.title || '', url: location.href || ''})",
 		"returnByValue": true,
 	})
 	if err != nil {
-		return
+		return "", ""
 	}
 	var out struct {
 		Result struct {
 			Value string `json:"value"`
 		} `json:"result"`
 	}
-	if json.Unmarshal(res, &out) == nil && strings.TrimSpace(out.Result.Value) != "" {
-		title := strings.TrimSpace(out.Result.Value)
-		s.mu.Lock()
-		s.pageTitle = title
-		s.mu.Unlock()
+	if json.Unmarshal(res, &out) != nil || out.Result.Value == "" {
+		return "", ""
+	}
+	var state struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	}
+	if json.Unmarshal([]byte(out.Result.Value), &state) != nil {
+		return "", ""
+	}
+	liveURL = strings.TrimSpace(state.URL)
+	liveTitle = strings.TrimSpace(state.Title)
 
+	s.mu.Lock()
+	if liveTitle != "" {
+		s.pageTitle = liveTitle
+	}
+	if liveURL != "" && liveURL != "about:blank" {
+		s.pageURL = liveURL
+	}
+	s.mu.Unlock()
+
+	if liveTitle != "" {
 		// Refresh suggested names for any already-captured generic stream filenames (e.g. master.m3u8).
 		s.mediaMu.Lock()
 		for i := range s.items {
 			if s.items[i].Category != "subtitle" {
-				s.items[i].SuggestedName = suggestMediaFilename(s.items[i].Filename, s.items[i].Ext, s.items[i].Category, title)
+				s.items[i].SuggestedName = suggestMediaFilename(s.items[i].Filename, s.items[i].Ext, s.items[i].Category, liveTitle)
 			}
 		}
 		s.mediaMu.Unlock()
 	}
+	return liveURL, liveTitle
+}
+
+func (s *browserSession) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+func (s *browserSession) debugDiagnostics() string {
+	s.mu.Lock()
+	navErr := s.lastNavErr
+	pURL := s.pageURL
+	pTitle := s.pageTitle
+	logsFn := s.getRecentLogs
+	s.mu.Unlock()
+
+	liveURL, liveTitle := s.refreshPageTitle()
+	logs := ""
+	if logsFn != nil {
+		logs = logsFn()
+	}
+	return fmt.Sprintf("pageURL=%q pageTitle=%q liveURL=%q liveTitle=%q navErr=%q chromeLogs=%q",
+		pURL, pTitle, liveURL, liveTitle, navErr, logs)
 }
 
 func (s *browserSession) captureFallbackFrameAfter(delay time.Duration) {
@@ -1612,19 +1806,34 @@ func (s *browserSession) shutdown() {
 		cancel()
 		s.cdp.Close()
 	}
-	if s.cmd != nil && s.cmd.Process != nil {
+	// Give Chrome a brief moment to exit gracefully after Browser.close, then force-kill if still alive.
+	if s.exitDone != nil {
+		select {
+		case <-s.exitDone:
+		case <-time.After(400 * time.Millisecond):
+			if s.cmd != nil && s.cmd.Process != nil {
+				_ = s.cmd.Process.Kill()
+			}
+			select {
+			case <-s.exitDone:
+			case <-time.After(1200 * time.Millisecond):
+			}
+		}
+	} else if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
 	}
 	if s.profileDir != "" {
-		// Retry brief removal because Windows Chromium may release SQLite/profile locks ~200ms after kill.
-		go func(dir string) {
-			for i := 0; i < 6; i++ {
-				if err := os.RemoveAll(dir); err == nil {
-					return
+		if err := os.RemoveAll(s.profileDir); err != nil {
+			// Retry brief removal because Windows Chromium may release SQLite/profile locks ~200ms after kill.
+			go func(dir string) {
+				for i := 0; i < 6; i++ {
+					time.Sleep(250 * time.Millisecond)
+					if err := os.RemoveAll(dir); err == nil {
+						return
+					}
 				}
-				time.Sleep(250 * time.Millisecond)
-			}
-		}(s.profileDir)
+			}(s.profileDir)
+		}
 	}
 }
 

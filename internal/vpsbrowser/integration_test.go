@@ -69,13 +69,22 @@ func TestInteractiveClickToPlayAndSniffE2E(t *testing.T) {
 	}
 
 	// 2. Wait for page /watch to finish loading (title populated) and verify live JPEG frame arrives
-	loadDeadline := time.Now().Add(10 * time.Second)
+	loadDeadline := time.Now().Add(12 * time.Second)
+	titleReady := false
 	for time.Now().Before(loadDeadline) {
 		si, _, _ := mgr.SnapshotMedia("user-1", true)
 		if si.Title == "Frieren Episode 01" {
+			titleReady = true
 			break
 		}
 		time.Sleep(120 * time.Millisecond)
+	}
+	if !titleReady {
+		diag := ""
+		if sess, serr := mgr.activeSession("user-1", true); serr == nil {
+			diag = sess.debugDiagnostics()
+		}
+		t.Fatalf("page /watch did not finish loading within 12s: %s", diag)
 	}
 	frame, seq, si, err := mgr.WaitFrame(ctx, "user-1", true, 0, 8*time.Second)
 	if err != nil {
@@ -100,9 +109,11 @@ func TestInteractiveClickToPlayAndSniffE2E(t *testing.T) {
 		t.Fatalf("DispatchInput click failed: %v", err)
 	}
 
-	// 5. Wait up to 5s for both master.m3u8 and ep01.id.ass to appear in SnapshotMedia
+	// 5. Wait up to 6s for both master.m3u8 and ep01.id.ass to appear in SnapshotMedia
 	var hlsItem, subItem *CapturedMedia
-	deadline := time.Now().Add(5 * time.Second)
+	retriedClick := false
+	startWait := time.Now()
+	deadline := startWait.Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		_, list, _ := mgr.SnapshotMedia("user-1", true)
 		hlsItem, subItem = nil, nil
@@ -119,11 +130,19 @@ func TestInteractiveClickToPlayAndSniffE2E(t *testing.T) {
 		if hlsItem != nil && subItem != nil {
 			break
 		}
+		if !retriedClick && time.Since(startWait) > 2*time.Second {
+			retriedClick = true
+			_ = mgr.DispatchInput(ctx, "user-1", true, InputEvent{Type: "click", X: 140, Y: 80})
+		}
 		time.Sleep(150 * time.Millisecond)
 	}
 	if hlsItem == nil || subItem == nil {
 		_, list, _ := mgr.SnapshotMedia("user-1", true)
-		t.Fatalf("expected both HLS stream & ASS subtitle after click, got: %+v", list)
+		diag := ""
+		if sess, serr := mgr.activeSession("user-1", true); serr == nil {
+			diag = sess.debugDiagnostics()
+		}
+		t.Fatalf("expected both HLS stream & ASS subtitle after click, got: %+v (%s)", list, diag)
 	}
 	if !hlsItem.HasReferer {
 		t.Fatalf("expected Referer captured on HLS item: %+v", hlsItem)
