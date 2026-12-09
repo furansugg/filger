@@ -89,8 +89,8 @@ func Default() *Config {
 			DataDir:           "./data",
 			MaxUploadChunkMB:  32,
 			MaxEditableTextMB: 10,
-			MaxExtractSizeMB:  2048,
-			MaxExtractFiles:   10000,
+			MaxExtractSizeMB:  65536, // 64 GB default cap (-1 = unlimited)
+			MaxExtractFiles:   100000,
 			TrashRetentionDay: 30,
 		},
 		Media: MediaConfig{
@@ -161,6 +161,16 @@ func applyEnvOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("FILGER_DATA_DIR")); v != "" {
 		cfg.Storage.DataDir = v
 	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_MAX_EXTRACT_SIZE_MB")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && (n == -1 || n > 0) {
+			cfg.Storage.MaxExtractSizeMB = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("FILGER_MAX_EXTRACT_FILES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && (n == -1 || n > 0) {
+			cfg.Storage.MaxExtractFiles = n
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("FILGER_HWACCEL")); v != "" {
 		cfg.Media.HWAccel = strings.ToLower(v)
 	}
@@ -217,11 +227,11 @@ func (c *Config) Normalize() {
 	if c.Storage.MaxEditableTextMB <= 0 {
 		c.Storage.MaxEditableTextMB = 10
 	}
-	if c.Storage.MaxExtractSizeMB <= 0 {
-		c.Storage.MaxExtractSizeMB = 2048
+	if c.Storage.MaxExtractSizeMB == 0 {
+		c.Storage.MaxExtractSizeMB = 65536
 	}
-	if c.Storage.MaxExtractFiles <= 0 {
-		c.Storage.MaxExtractFiles = 10000
+	if c.Storage.MaxExtractFiles == 0 {
+		c.Storage.MaxExtractFiles = 100000
 	}
 	if c.Storage.TrashRetentionDay <= 0 {
 		c.Storage.TrashRetentionDay = 30

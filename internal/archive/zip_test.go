@@ -48,6 +48,18 @@ func TestZipSlipAndZipBombBlocked(t *testing.T) {
 	if _, err := ExtractZip(ctx, root, "/bomb.zip", "/out2", false, ExtractLimits{MaxTotalBytes: 512, MaxFiles: 10}, nil); !errors.Is(err, ErrZipBombSize) {
 		t.Fatalf("expected ErrZipBombSize, got %v", err)
 	}
+
+	// Unlimited mode (-1) allows extracting without size or file-count cap.
+	cnt, err := ExtractZip(ctx, root, "/bomb.zip", "/out-unlimited", false, ExtractLimits{MaxTotalBytes: -1, MaxFiles: -1}, nil)
+	if err != nil || cnt != 1 {
+		t.Fatalf("expected unlimited extract to succeed, got cnt=%d err=%v", cnt, err)
+	}
+
+	// AllowArchiveSizeFloor scales cap up to at least 2x archive on-disk size (for legitimate huge archives).
+	maxB, _ := resolveExtractLimits(ExtractLimits{MaxTotalBytes: 1024, AllowArchiveSizeFloor: true}, 4096)
+	if maxB != 8192 {
+		t.Fatalf("expected floor 8192, got %d", maxB)
+	}
 }
 
 func TestCompressAndExtractRoundTrip(t *testing.T) {

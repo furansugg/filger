@@ -20,9 +20,60 @@ var (
 	ErrZipBombCount = errors.New("archive file count exceeds safety limit")
 )
 
+const (
+	DefaultMaxExtractBytes int64 = 64 * 1024 * 1024 * 1024 // 64 GB
+	DefaultMaxExtractFiles int   = 100000
+)
+
 type ExtractLimits struct {
+	// MaxTotalBytes caps total uncompressed bytes written during extraction.
+	// < 0 disables the size cap; 0 falls back to DefaultMaxExtractBytes (64 GB).
 	MaxTotalBytes int64
-	MaxFiles      int
+	// MaxFiles caps total extracted files.
+	// < 0 disables the file count cap; 0 falls back to DefaultMaxExtractFiles (100000).
+	MaxFiles int
+	// AllowArchiveSizeFloor scales the size limit up to at least 2x the archive's own
+	// on-disk size so legitimate multi-tens-of-GB archives aren't blocked by default caps.
+	AllowArchiveSizeFloor bool
+}
+
+func resolveExtractLimits(limits ExtractLimits, archiveSize int64) (maxBytes int64, maxFiles int) {
+	maxBytes = limits.MaxTotalBytes
+	if maxBytes == 0 {
+		maxBytes = DefaultMaxExtractBytes
+	}
+	if maxBytes > 0 && limits.AllowArchiveSizeFloor && archiveSize > 0 {
+		const maxSafeHalf = (1<<62 - 1)
+		floor := archiveSize * 2
+		if archiveSize > maxSafeHalf/2 {
+			floor = maxSafeHalf
+		}
+		if floor > maxBytes {
+			maxBytes = floor
+		}
+	}
+
+	maxFiles = limits.MaxFiles
+	if maxFiles == 0 {
+		maxFiles = DefaultMaxExtractFiles
+	}
+	return maxBytes, maxFiles
+}
+
+func wrapZipBombSize(limitBytes int64) error {
+	if limitBytes <= 0 {
+		return ErrZipBombSize
+	}
+	var label string
+	switch {
+	case limitBytes >= 1024*1024*1024:
+		label = fmt.Sprintf("%.1f GB", float64(limitBytes)/(1024*1024*1024))
+	case limitBytes >= 1024*1024:
+		label = fmt.Sprintf("%d MB", limitBytes/(1024*1024))
+	default:
+		label = fmt.Sprintf("%d B", limitBytes)
+	}
+	return fmt.Errorf("%w (limit: %s; increase storage.max_extract_size_mb or set FILGER_MAX_EXTRACT_SIZE_MB=-1)", ErrZipBombSize, label)
 }
 
 // StreamZip writes selected virtualPaths directly to dst as a ZIP stream (zero temp files).
@@ -189,17 +240,17 @@ func ExtractZip(
 	limits ExtractLimits,
 	onProgress func(doneFiles, totalFiles int),
 ) (int, error) {
-	if limits.MaxTotalBytes <= 0 {
-		limits.MaxTotalBytes = 2 * 1024 * 1024 * 1024 // 2 GB
-	}
-	if limits.MaxFiles <= 0 {
-		limits.MaxFiles = 10000
-	}
-
 	absZip, _, err := filgerfs.ResolveSafePath(mountRoot, zipVirtual, followSymlinks)
 	if err != nil {
 		return 0, err
 	}
+	var archiveSize int64
+	if st, serr := os.Stat(absZip); serr == nil {
+		archiveSize = st.Size()
+	}
+	maxBytes, maxFiles := resolveExtractLimits(limits, archiveSize)
+	unlimitedBytes := maxBytes < 0
+
 	absDest, cleanDest, err := filgerfs.ResolveSafePath(mountRoot, targetDirVirtual, followSymlinks)
 	if err != nil {
 		return 0, err
@@ -214,7 +265,7 @@ func ExtractZip(
 	}
 	defer r.Close()
 
-	if len(r.File) > limits.MaxFiles {
+	if maxFiles > 0 && len(r.File) > maxFiles {
 		return 0, ErrZipBombCount
 	}
 
@@ -224,9 +275,12 @@ func ExtractZip(
 		if _, err := validateZipEntryVirtual(cleanDest, f.Name); err != nil {
 			return 0, err
 		}
-		declaredTotal += f.UncompressedSize64
-		if declaredTotal > uint64(limits.MaxTotalBytes) {
-			return 0, ErrZipBombSize
+		if !unlimitedBytes {
+			limitU64 := uint64(maxBytes)
+			if f.UncompressedSize64 > limitU64 || declaredTotal > limitU64-f.UncompressedSize64 {
+				return 0, wrapZipBombSize(maxBytes)
+			}
+			declaredTotal += f.UncompressedSize64
 		}
 	}
 
@@ -280,8 +334,16 @@ func ExtractZip(
 			return extractedCount, err
 		}
 
-		remaining := limits.MaxTotalBytes - writtenTotal
-		n, copyErr := io.Copy(out, io.LimitReader(rc, remaining+1))
+		var (
+			n       int64
+			copyErr error
+		)
+		if unlimitedBytes {
+			n, copyErr = io.Copy(out, rc)
+		} else {
+			remaining := maxBytes - writtenTotal
+			n, copyErr = io.Copy(out, io.LimitReader(rc, remaining+1))
+		}
 		_ = rc.Close()
 		closeErr := out.Close()
 
@@ -293,9 +355,9 @@ func ExtractZip(
 			return extractedCount, closeErr
 		}
 		writtenTotal += n
-		if writtenTotal > limits.MaxTotalBytes {
+		if !unlimitedBytes && writtenTotal > maxBytes {
 			_ = os.Remove(absEntry)
-			return extractedCount, ErrZipBombSize
+			return extractedCount, wrapZipBombSize(maxBytes)
 		}
 
 		extractedCount++

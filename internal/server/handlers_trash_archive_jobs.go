@@ -465,9 +465,16 @@ func (s *Server) handleArchiveExtract(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	job := s.jobs.Start(u.ID, "extract", "Extracting "+path.Base(body.Path))
 
+	var maxExtractBytes int64
+	if s.cfg.Storage.MaxExtractSizeMB < 0 {
+		maxExtractBytes = -1
+	} else {
+		maxExtractBytes = s.cfg.Storage.MaxExtractSizeMB * 1024 * 1024
+	}
 	limits := archive.ExtractLimits{
-		MaxTotalBytes: s.cfg.Storage.MaxExtractSizeMB * 1024 * 1024,
-		MaxFiles:      s.cfg.Storage.MaxExtractFiles,
+		MaxTotalBytes:         maxExtractBytes,
+		MaxFiles:              s.cfg.Storage.MaxExtractFiles,
+		AllowArchiveSizeFloor: s.cfg.Storage.MaxExtractSizeMB >= 65536,
 	}
 
 	go func() {

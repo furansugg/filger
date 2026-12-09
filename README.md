@@ -398,8 +398,8 @@ storage:
   data_dir: "./data"
   max_upload_chunk_mb: 32        # Frontend sends 16 MB chunks
   max_editable_text_mb: 10
-  max_extract_size_mb: 2048      # Anti Zip-Bomb cap
-  max_extract_files: 10000
+  max_extract_size_mb: 65536     # 64 GB anti Zip-Bomb cap (-1 = unlimited; env: FILGER_MAX_EXTRACT_SIZE_MB)
+  max_extract_files: 100000      # -1 = unlimited (env: FILGER_MAX_EXTRACT_FILES)
   trash_retention_days: 30
 
 media:

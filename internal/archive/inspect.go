@@ -707,17 +707,20 @@ func ExtractArchive(
 		return ExtractZip(ctx, mountRoot, archiveVirtual, destDirVirtual, followSymlinks, limits, onProgress)
 	}
 
-	if limits.MaxTotalBytes <= 0 {
-		limits.MaxTotalBytes = 2 * 1024 * 1024 * 1024
-	}
-	if limits.MaxFiles <= 0 {
-		limits.MaxFiles = 10000
-	}
-
 	absArchive, _, err := filgerfs.ResolveSafePath(mountRoot, archiveVirtual, followSymlinks)
 	if err != nil {
 		return 0, err
 	}
+	var archiveSize int64
+	if st, serr := os.Stat(absArchive); serr == nil {
+		archiveSize = st.Size()
+	}
+	maxBytes, maxFiles := resolveExtractLimits(limits, archiveSize)
+	resolved := ExtractLimits{
+		MaxTotalBytes: maxBytes,
+		MaxFiles:      maxFiles,
+	}
+
 	absDest, cleanDest, err := filgerfs.ResolveSafePath(mountRoot, destDirVirtual, followSymlinks)
 	if err != nil {
 		return 0, err
@@ -728,17 +731,17 @@ func ExtractArchive(
 
 	switch format {
 	case "rar":
-		return extractRar(ctx, mountRoot, absArchive, cleanDest, password, limits, onProgress)
+		return extractRar(ctx, mountRoot, absArchive, cleanDest, password, resolved, onProgress)
 	case "7z":
-		return extractSevenZip(ctx, mountRoot, absArchive, cleanDest, password, limits, onProgress)
+		return extractSevenZip(ctx, mountRoot, absArchive, cleanDest, password, resolved, onProgress)
 	case "tar", "tar.gz", "tar.bz2", "tar.xz":
-		return extractTar(ctx, mountRoot, absArchive, format, cleanDest, limits, onProgress)
+		return extractTar(ctx, mountRoot, absArchive, format, cleanDest, resolved, onProgress)
 	default:
 		return 0, ErrUnsupportedArchive
 	}
 }
 
-func writeExtractedFile(absEntry string, rc io.Reader, remaining int64) (int64, error) {
+func writeExtractedFile(absEntry string, rc io.Reader, remaining, limitBytes int64) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(absEntry), 0o755); err != nil {
 		return 0, err
 	}
@@ -746,7 +749,15 @@ func writeExtractedFile(absEntry string, rc io.Reader, remaining int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	n, copyErr := io.Copy(out, io.LimitReader(rc, remaining+1))
+	var (
+		n       int64
+		copyErr error
+	)
+	if limitBytes < 0 {
+		n, copyErr = io.Copy(out, rc)
+	} else {
+		n, copyErr = io.Copy(out, io.LimitReader(rc, remaining+1))
+	}
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = os.Remove(absEntry)
@@ -756,9 +767,9 @@ func writeExtractedFile(absEntry string, rc io.Reader, remaining int64) (int64, 
 		_ = os.Remove(absEntry)
 		return 0, closeErr
 	}
-	if n > remaining {
+	if limitBytes >= 0 && n > remaining {
 		_ = os.Remove(absEntry)
-		return n, ErrZipBombSize
+		return n, wrapZipBombSize(limitBytes)
 	}
 	return n, nil
 }
@@ -812,10 +823,10 @@ func extractRar(ctx context.Context, mountRoot, absArchive, cleanDest, password 
 			}
 			continue
 		}
-		if extracted+1 > limits.MaxFiles {
+		if limits.MaxFiles > 0 && extracted+1 > limits.MaxFiles {
 			return extracted, ErrZipBombCount
 		}
-		n, err := writeExtractedFile(absEntry, rc, limits.MaxTotalBytes-writtenTotal)
+		n, err := writeExtractedFile(absEntry, rc, limits.MaxTotalBytes-writtenTotal, limits.MaxTotalBytes)
 		if err != nil {
 			if isPasswordError(err) {
 				return extracted, ErrPasswordRequired
@@ -849,7 +860,7 @@ func extractSevenZip(ctx context.Context, mountRoot, absArchive, cleanDest, pass
 	}
 	defer r.Close()
 
-	if len(r.File) > limits.MaxFiles {
+	if limits.MaxFiles > 0 && len(r.File) > limits.MaxFiles {
 		return 0, ErrZipBombCount
 	}
 	var writtenTotal int64
@@ -885,7 +896,7 @@ func extractSevenZip(ctx context.Context, mountRoot, absArchive, cleanDest, pass
 			}
 			return extracted, err
 		}
-		n, werr := writeExtractedFile(absEntry, rc, limits.MaxTotalBytes-writtenTotal)
+		n, werr := writeExtractedFile(absEntry, rc, limits.MaxTotalBytes-writtenTotal, limits.MaxTotalBytes)
 		_ = rc.Close()
 		if werr != nil {
 			if isPasswordError(werr) {
@@ -944,10 +955,10 @@ func extractTar(ctx context.Context, mountRoot, absArchive, format, cleanDest st
 			}
 			continue
 		}
-		if extracted+1 > limits.MaxFiles {
+		if limits.MaxFiles > 0 && extracted+1 > limits.MaxFiles {
 			return extracted, ErrZipBombCount
 		}
-		n, err := writeExtractedFile(absEntry, tr, limits.MaxTotalBytes-writtenTotal)
+		n, err := writeExtractedFile(absEntry, tr, limits.MaxTotalBytes-writtenTotal, limits.MaxTotalBytes)
 		if err != nil {
 			return extracted, err
 		}
