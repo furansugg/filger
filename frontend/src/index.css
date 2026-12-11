@@ -77,6 +77,14 @@ html, body, #root {
   background: rgba(113, 113, 122, 0.48);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Native HTML5 Video Cue styling for Sidecar Subtitles */
 video::cue {
   background-color: rgba(0, 0, 0, 0.82);

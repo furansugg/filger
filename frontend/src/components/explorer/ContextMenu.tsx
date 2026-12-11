@@ -5,6 +5,7 @@ import {
   Edit3,
   Eye,
   FolderArchive,
+  FolderOpen,
   Link2,
   Pencil,
   Play,
@@ -12,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { FileEntry, PermissionSet } from '../../api/types';
-import { formatBytes } from '../../utils/format';
+import { formatBytes, formatDate } from '../../utils/format';
 import { isSupportedArchiveName } from '../preview/ArchivePreview';
 
 export interface ContextMenuState {
@@ -27,6 +28,7 @@ interface ContextMenuProps {
   selectedCount: number;
   permissions: PermissionSet;
   onClose: () => void;
+  onOpenFolder?: (path: string) => void;
   onPreview: (entry: FileEntry) => void;
   onEdit: (entry: FileEntry) => void;
   onDownload: (entry: FileEntry) => void;
@@ -45,6 +47,7 @@ export function ContextMenu({
   selectedCount,
   permissions,
   onClose,
+  onOpenFolder,
   onPreview,
   onEdit,
   onDownload,
@@ -78,14 +81,23 @@ export function ContextMenu({
           </div>
           <div className="pb-2 border-b border-[var(--border-subtle)]">
             <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">{entry.name}</div>
-            <div className="text-[10.5px] font-mono-code text-[var(--accent)] mt-0.5">
+            <div className="text-[10.5px] font-mono-code text-[var(--accent)] mt-0.5 truncate">
               {entry.isDir ? 'Folder' : formatBytes(entry.size)}
               {entry.category === 'video' ? ' · Direct Play Default' : ''}
-              {entry.hasSubtitle ? ' · CC detected' : ''}
+              {entry.hasSubtitle ? ' · CC detected' : ''} · {formatDate(entry.modTime)}
             </div>
+            <div className="text-[9.5px] font-mono-code text-[var(--text-muted)] truncate mt-0.5">{entry.path}</div>
           </div>
 
-          {!entry.isDir && (
+          {entry.isDir && onOpenFolder ? (
+            <button
+              onClick={() => run(() => onOpenFolder(entry.path))}
+              className="w-full h-9 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[12px] font-semibold flex items-center justify-center gap-1.5"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              Open Folder
+            </button>
+          ) : !entry.isDir ? (
             <button
               onClick={() => run(() => onPreview(entry))}
               className="w-full h-9 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[12px] font-semibold flex items-center justify-center gap-1.5"
@@ -93,7 +105,7 @@ export function ContextMenu({
               {entry.category === 'video' ? <Play className="w-3.5 h-3.5 fill-current" /> : <Eye className="w-3.5 h-3.5" />}
               {entry.category === 'video' ? 'Direct Play Video' : 'Preview File'}
             </button>
-          )}
+          ) : null}
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -121,23 +133,37 @@ export function ContextMenu({
                 Share Link
               </button>
             )}
+            <button
+              onClick={() => run(onCopy)}
+              className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy
+            </button>
             {permissions.write && (
-              <button
-                onClick={() => run(() => onRename(entry))}
-                className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                Rename
-              </button>
-            )}
-            {permissions.write && (
-              <button
-                onClick={() => run(onCompress)}
-                className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
-              >
-                <Archive className="w-3.5 h-3.5 text-amber-400" />
-                Compress ZIP
-              </button>
+              <>
+                <button
+                  onClick={() => run(onCut)}
+                  className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Cut
+                </button>
+                <button
+                  onClick={() => run(() => onRename(entry))}
+                  className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Rename
+                </button>
+                <button
+                  onClick={() => run(onCompress)}
+                  className="h-8.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                >
+                  <Archive className="w-3.5 h-3.5 text-amber-400" />
+                  Compress ZIP
+                </button>
+              </>
             )}
             {isExtractable && permissions.extract && permissions.write && (
               <button

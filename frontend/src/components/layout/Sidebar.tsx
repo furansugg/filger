@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronRight,
   DownloadCloud,
+  Eye,
+  EyeOff,
   Folder,
   HardDrive,
   Link2,
@@ -145,6 +147,7 @@ export function Sidebar({ user, mounts, trashCount, shareCount, activeDownloadCo
     navigate,
     setActiveSection,
     showHidden,
+    toggleHidden,
     mobileDrawerOpen,
     setMobileDrawerOpen,
     uploads,
@@ -340,6 +343,26 @@ export function Sidebar({ user, mounts, trashCount, shareCount, activeDownloadCo
               {trashCount > 0 && (
                 <span className="font-mono-code text-[10px] text-[var(--text-muted)]">{trashCount}</span>
               )}
+            </button>
+
+            <button
+              onClick={() => {
+                toggleHidden();
+                setMobileDrawerOpen(false);
+              }}
+              className="md:hidden w-full h-7 flex items-center justify-between px-2 rounded-[5px] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                {showHidden ? (
+                  <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5" />
+                )}
+                Hidden Files
+              </span>
+              <span className="font-mono-code text-[9.5px] text-[var(--text-muted)]">
+                {showHidden ? 'ON' : 'OFF'}
+              </span>
             </button>
 
             {user.role === 'admin' && (

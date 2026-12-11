@@ -1,15 +1,20 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowUpDown,
   Check,
+  CheckSquare,
   ClipboardPaste,
+  Copy,
   Download,
   FolderOpen,
   Link2,
   MoreHorizontal,
   Play,
+  Scissors,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import type { FileCategory, FileEntry, PermissionSet } from '../../api/types';
@@ -30,6 +35,8 @@ interface FileViewportProps {
   onOpenContextMenu: (menu: ContextMenuState) => void;
   onUploadDropped: (candidates: UploadCandidate[], targetDir?: string) => void;
   onMoveItems: (paths: string[], dstDir: string) => void;
+  onCopy: () => void;
+  onCut: () => void;
   onPaste: () => void;
   onDownloadZip: () => void;
   onShare: (entry: FileEntry) => void;
@@ -48,6 +55,8 @@ export function FileViewport({
   onOpenContextMenu,
   onUploadDropped,
   onMoveItems,
+  onCopy,
+  onCut,
   onPaste,
   onDownloadZip,
   onShare,
@@ -66,14 +75,24 @@ export function FileViewport({
     toggleSelect,
     clearSelection,
     clipboard,
+    setClipboard,
   } = useExplorerStore();
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | FileCategory>('all');
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const [mobileSortOpen, setMobileSortOpen] = useState(false);
   const [osDragActive, setOsDragActive] = useState(false);
   const [dragTargetFolder, setDragTargetFolder] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
+
+  useEffect(() => {
+    setMobileSelectMode(false);
+    setMobileSortOpen(false);
+  }, [mountId, currentPath]);
+
+  const isMobileSelecting = mobileSelectMode || selectedPaths.length > 0;
 
   const visibleEntries =
     categoryFilter === 'all'
@@ -85,6 +104,15 @@ export function FileViewport({
 
   const handleRowClick = (e: React.MouseEvent, entry: FileEntry, idx: number) => {
     e.stopPropagation();
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (isMobileViewport) {
+      if (isMobileSelecting) {
+        toggleSelect(entry.path, idx);
+      } else {
+        handleDoubleClick(entry);
+      }
+      return;
+    }
     if (e.shiftKey && lastSelectedIndex >= 0) {
       const start = Math.min(lastSelectedIndex, idx);
       const end = Math.max(lastSelectedIndex, idx);
@@ -205,22 +233,202 @@ export function FileViewport({
       }}
       onDrop={handleContainerDrop}
     >
-      {/* Mobile Compact Filter Strip */}
-      <div className="flex md:hidden items-center gap-1.5 px-3 h-8 border-b border-[var(--border-subtle)] overflow-x-auto bg-[var(--bg-main)] shrink-0">
-        {filterChips.map(([key, label]) => (
+      {/* Mobile Compact Filter + Sort + Multi-Select Strip */}
+      <div className="relative flex md:hidden items-center justify-between gap-1.5 px-2.5 h-8.5 border-b border-[var(--border-subtle)] bg-[var(--bg-main)] shrink-0">
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {filterChips.map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setCategoryFilter(key)}
+              className={`px-2 py-0.5 rounded-[4px] text-[10.5px] font-medium shrink-0 transition-colors ${
+                categoryFilter === key
+                  ? 'bg-[var(--cta-bg)] text-[var(--cta-fg)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {key === 'all' ? `All (${entries.length})` : label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1 pl-1.5 border-l border-[var(--border-subtle)] shrink-0">
+          <div className="relative">
+            <button
+              onClick={() => setMobileSortOpen((v) => !v)}
+              aria-label="Sort files"
+              className={`h-6 px-1.5 rounded-[4px] border font-mono-code text-[9.5px] font-medium flex items-center gap-1 ${
+                mobileSortOpen
+                  ? 'bg-[var(--bg-selected)] border-[var(--accent-border)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <ArrowUpDown className="w-2.5 h-2.5" />
+              <span>{sortBy === 'modified' ? 'Date' : sortBy.charAt(0).toUpperCase() + sortBy.slice(1)}</span>
+              <span>{sortDir === 'asc' ? '↑' : '↓'}</span>
+            </button>
+            {mobileSortOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setMobileSortOpen(false)} />
+                <div className="absolute right-0 mt-1 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-1 z-50">
+                  {(
+                    [
+                      ['name', 'Name'],
+                      ['modified', 'Modified'],
+                      ['size', 'Size'],
+                      ['type', 'Type'],
+                    ] as const
+                  ).map(([col, lbl]) => (
+                    <button
+                      key={col}
+                      onClick={() => {
+                        setSort(col);
+                        setMobileSortOpen(false);
+                      }}
+                      className={`w-full h-7 px-2 rounded-[5px] flex items-center justify-between text-[11px] ${
+                        sortBy === col
+                          ? 'bg-[var(--bg-selected)] text-[var(--accent)] font-semibold'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{lbl}</span>
+                      {sortBy === col && <span className="font-mono-code text-[10px]">{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
           <button
-            key={key}
-            onClick={() => setCategoryFilter(key)}
-            className={`px-2 py-0.5 rounded-[4px] text-[10.5px] font-medium shrink-0 transition-colors ${
-              categoryFilter === key
-                ? 'bg-[var(--cta-bg)] text-[var(--cta-fg)] font-semibold'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            onClick={() => {
+              if (isMobileSelecting) {
+                setMobileSelectMode(false);
+                clearSelection();
+              } else {
+                setMobileSelectMode(true);
+              }
+            }}
+            aria-label="Toggle multi-select"
+            title={isMobileSelecting ? 'Exit select mode' : 'Select multiple'}
+            className={`h-6 px-1.5 rounded-[4px] border text-[10px] font-medium flex items-center gap-1 ${
+              isMobileSelecting
+                ? 'bg-[var(--bg-selected)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
             }`}
           >
-            {key === 'all' ? `All (${entries.length})` : label}
+            <CheckSquare className="w-3 h-3" />
           </button>
-        ))}
+        </div>
       </div>
+
+      {/* Mobile Batch Selection Bar */}
+      {isMobileSelecting && (
+        <div className="flex md:hidden items-center justify-between gap-1.5 px-2.5 h-9 border-b border-[var(--accent-border)] bg-[var(--bg-selected)]/85 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => {
+                if (selectedPaths.length === visibleEntries.length && visibleEntries.length > 0) clearSelection();
+                else setSelection(visibleEntries.map((e) => e.path));
+              }}
+              className="h-6 px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] font-mono-code text-[10px] font-semibold text-[var(--text-primary)]"
+            >
+              {selectedPaths.length === visibleEntries.length && visibleEntries.length > 0 ? 'None' : 'All'}
+            </button>
+            <span className="font-mono-code text-[10.5px] font-bold text-[var(--accent)]">
+              {selectedEntries.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {selectedEntries.length > 0 && (
+              <>
+                <button
+                  onClick={onDownloadZip}
+                  title="Download ZIP"
+                  className="h-6 px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                >
+                  <Download className="w-3 h-3" />
+                </button>
+                <button
+                  onClick={() => {
+                    onCopy();
+                    setMobileSelectMode(false);
+                  }}
+                  title="Copy selected"
+                  className="h-6 px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+                {permissions.write && (
+                  <>
+                    <button
+                      onClick={() => {
+                        onCut();
+                        setMobileSelectMode(false);
+                      }}
+                      title="Cut selected"
+                      className="h-6 px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                    >
+                      <Scissors className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={onCompress}
+                      title="Compress to ZIP"
+                      className="h-6 px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                    >
+                      <Archive className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+                {permissions.delete && (
+                  <button
+                    onClick={onTrash}
+                    title="Move to Recycle Bin"
+                    className="h-6 px-2 rounded-[4px] bg-rose-500/15 border border-rose-500/35 text-rose-400 text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              onClick={() => {
+                setMobileSelectMode(false);
+                clearSelection();
+              }}
+              aria-label="Cancel selection"
+              className="h-6 w-6 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Clipboard Paste Banner */}
+      {clipboard && permissions.write && (
+        <div className="flex md:hidden items-center justify-between gap-2 px-3 h-8.5 border-b border-[var(--accent-border)] bg-[var(--accent-soft)] shrink-0">
+          <span className="font-mono-code text-[10.5px] text-[var(--accent)] truncate">
+            {clipboard.paths.length} item{clipboard.paths.length === 1 ? '' : 's'} ({clipboard.mode})
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={onPaste}
+              className="h-6 px-2.5 rounded-[4px] bg-[var(--accent)] text-[#09090B] text-[10.5px] font-semibold flex items-center gap-1"
+            >
+              <ClipboardPaste className="w-3 h-3" />
+              Paste Here
+            </button>
+            <button
+              onClick={() => setClipboard(null)}
+              aria-label="Clear clipboard"
+              className="w-6 h-6 rounded-[4px] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Desktop Compact 34px Selection, Action & Filter Bar */}
       <div className="hidden md:flex items-center justify-between h-[34px] px-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/60 shrink-0 text-[11px] gap-3">
@@ -465,17 +673,19 @@ export function FileViewport({
                     <span className="pointer-events-none absolute left-0 top-0 bottom-0 w-[2px] bg-[var(--accent)]" />
                   )}
 
-                  {/* Desktop Checkbox */}
+                  {/* Desktop Checkbox (also shown on Mobile in Select Mode) */}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleSelect(entry.path, idx);
                     }}
                     aria-label={`Select ${entry.name}`}
-                    className={`hidden md:flex w-3.5 h-3.5 rounded-[3px] border items-center justify-center shrink-0 transition-colors ${
+                    className={`${
+                      isMobileSelecting ? 'flex' : 'hidden md:flex'
+                    } w-4 h-4 md:w-3.5 md:h-3.5 rounded-[3px] border items-center justify-center shrink-0 transition-colors ${
                       selected
                         ? 'bg-[var(--accent)] border-[var(--accent)] text-[#09090B]'
-                        : 'border-[var(--border-strong)] opacity-45 group-hover:opacity-100'
+                        : 'border-[var(--border-strong)] opacity-70 md:opacity-45 group-hover:opacity-100'
                     }`}
                   >
                     {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -647,6 +857,23 @@ export function FileViewport({
                       </>
                     ) : (
                       <FileIcon category={entry.category} ext={entry.ext} size="lg" />
+                    )}
+
+                    {isMobileSelecting && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelect(entry.path, idx);
+                        }}
+                        aria-label={`Select ${entry.name}`}
+                        className={`md:hidden absolute top-1.5 left-1.5 w-5 h-5 rounded border flex items-center justify-center ${
+                          selected
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[#09090B]'
+                            : 'bg-black/65 border-white/40 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </button>
                     )}
 
                     <button

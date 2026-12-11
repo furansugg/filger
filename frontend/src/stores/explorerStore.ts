@@ -143,6 +143,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     const normPath = !path || path === '' ? '/' : path.startsWith('/') ? path : `/${path}`;
     const state = get();
     if (state.currentMount === mountId && state.currentPath === normPath && state.activeSection === 'files') {
+      if (state.mobileDrawerOpen) set({ mobileDrawerOpen: false });
       return;
     }
     let history = state.history;

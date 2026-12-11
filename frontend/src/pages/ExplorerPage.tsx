@@ -410,6 +410,9 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         user={user}
         currentMountObj={currentMountObj}
         permissions={permissions}
+        activeDownloadCount={activeDownloadCount}
+        shareCount={(sharesQuery.data?.shares || []).filter((s) => !s.revokedAt).length}
+        trashCount={trashQuery.data?.items?.length || 0}
         onOpenSearch={() => setSearchOpen(true)}
         onNewFolder={() => setDialog({ type: 'mkdir' })}
         onNewFile={() => setDialog({ type: 'touch' })}
@@ -504,6 +507,14 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
               onOpenContextMenu={(m) => setCtxMenu(m)}
               onUploadDropped={handleUploadDropped}
               onMoveItems={(paths, dstDir) => handleMoveItems(paths, dstDir)}
+              onCopy={() => {
+                setClipboard({ mode: 'copy', mountId: currentMount, paths: selectedPaths });
+                pushToast('Copied', 'info', `${selectedPaths.length} item(s)`);
+              }}
+              onCut={() => {
+                setClipboard({ mode: 'cut', mountId: currentMount, paths: selectedPaths });
+                pushToast('Cut', 'info', `${selectedPaths.length} item(s)`);
+              }}
               onPaste={handlePaste}
               onDownloadZip={handleDownloadZip}
               onShare={(e) => setShareEntry(e)}
@@ -533,6 +544,7 @@ export function ExplorerPage({ user, onLogout }: ExplorerPageProps) {
         selectedCount={selectedPaths.length}
         permissions={permissions}
         onClose={() => setCtxMenu(null)}
+        onOpenFolder={(p) => navigate(currentMount, p)}
         onPreview={(e) => setPreviewEntry(e)}
         onEdit={(e) => setEditorEntry(e)}
         onDownload={(e) => {

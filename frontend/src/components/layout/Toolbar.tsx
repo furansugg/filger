@@ -10,12 +10,15 @@ import {
   FilePlus,
   Folder,
   FolderPlus,
+  FolderUp,
   Grid2X2,
+  Link2,
   List,
   LogOut,
   Menu,
   Moon,
   PanelRight,
+  Pencil,
   Plus,
   Search,
   Shield,
@@ -30,6 +33,9 @@ interface ToolbarProps {
   user: User;
   currentMountObj?: Mount;
   permissions: PermissionSet;
+  activeDownloadCount?: number;
+  shareCount?: number;
+  trashCount?: number;
   onOpenSearch: () => void;
   onNewFolder: () => void;
   onNewFile: () => void;
@@ -42,6 +48,9 @@ export function Toolbar({
   user,
   currentMountObj,
   permissions,
+  activeDownloadCount = 0,
+  shareCount = 0,
+  trashCount = 0,
   onOpenSearch,
   onNewFolder,
   onNewFile,
@@ -75,6 +84,7 @@ export function Toolbar({
   const [editingPath, setEditingPath] = useState(false);
   const [pathInput, setPathInput] = useState(currentPath);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [mobileCreateOpen, setMobileCreateOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -277,11 +287,12 @@ export function Toolbar({
 
         {/* Right Controls Cluster */}
         <div className="flex items-center gap-1.5 pr-2.5 md:pr-3 shrink-0">
-          {/* Medium-screen compact Search Icon trigger */}
+          {/* Mobile & Medium-screen compact Search Icon trigger */}
           <button
             onClick={onOpenSearch}
             title="Search files (Ctrl+K)"
-            className="hidden md:flex lg:hidden w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-shell)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] items-center justify-center transition-colors"
+            aria-label="Search files"
+            className="flex lg:hidden w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-shell)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] items-center justify-center transition-colors"
           >
             <Search className="w-3.5 h-3.5" />
           </button>
@@ -301,7 +312,11 @@ export function Toolbar({
           </button>
 
           {/* Segmented List / Grid Switcher */}
-          <div className="flex items-center p-0.5 h-7 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)]">
+          <div
+            className={`${
+              activeSection === 'files' ? 'flex' : 'hidden md:flex'
+            } items-center p-0.5 h-7 rounded-md bg-[var(--bg-shell)] border border-[var(--border-subtle)]`}
+          >
             <button
               onClick={() => setViewMode('list')}
               title="Details List View"
@@ -389,17 +404,6 @@ export function Toolbar({
                 )}
               </div>
 
-              {/* Mobile Quick Download URL */}
-              <button
-                onClick={onOpenDownloadModal}
-                title="Download from URL into current folder"
-                aria-label="Download from URL"
-                className="md:hidden h-7 px-2 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center gap-1 text-[10.5px] font-mono-code font-semibold"
-              >
-                <DownloadCloud className="w-3 h-3" />
-                <span>URL</span>
-              </button>
-
               {/* Desktop Download URL (Neon Mint Signal) */}
               <button
                 onClick={onOpenDownloadModal}
@@ -478,6 +482,25 @@ export function Toolbar({
                       @{user.username} · {user.role}
                     </div>
                   </div>
+                  <button
+                    onClick={() => {
+                      toggleHidden();
+                      setUserMenuOpen(false);
+                    }}
+                    className="xl:hidden w-full h-7 flex items-center justify-between gap-2 px-2 mt-1 rounded-[5px] text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="flex items-center gap-2">
+                      {showHidden ? (
+                        <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      ) : (
+                        <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                      )}
+                      Dotfiles
+                    </span>
+                    <span className="font-mono-code text-[9.5px] text-[var(--text-muted)]">
+                      {showHidden ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
                   {user.role === 'admin' && (
                     <button
                       onClick={() => {
@@ -507,8 +530,193 @@ export function Toolbar({
         </div>
       </header>
 
-      {/* Mobile Compact 52px Bottom Dock (Flat Hairline + Compact Stark + Pill) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 h-[52px] bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-2 flex items-center justify-around z-30 pb-[env(safe-area-inset-bottom)]">
+      {/* Mobile Compact 36px Back/Forward/Up + Interactive Breadcrumb Strip */}
+      {activeSection === 'files' && (
+        <div className="flex md:hidden items-center gap-1.5 px-2.5 h-9 shrink-0 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] select-none z-20">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={goBack}
+              disabled={historyIndex <= 0}
+              title="Back"
+              aria-label="Back"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] active:bg-[var(--bg-hover)] flex items-center justify-center disabled:opacity-30 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={goForward}
+              disabled={historyIndex >= history.length - 1}
+              title="Forward"
+              aria-label="Forward"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] active:bg-[var(--bg-hover)] flex items-center justify-center disabled:opacity-30 transition-colors"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={goUp}
+              disabled={currentPath === '/'}
+              title="Up one folder"
+              aria-label="Up one folder"
+              className="w-6.5 h-6.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] active:bg-[var(--bg-hover)] flex items-center justify-center disabled:opacity-30 transition-colors"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {editingPath ? (
+            <form onSubmit={commitPath} className="flex-1 min-w-0">
+              <input
+                autoFocus
+                value={pathInput}
+                onChange={(e) => setPathInput(e.target.value)}
+                onBlur={() => setEditingPath(false)}
+                className="w-full h-6.5 px-2 rounded-[5px] bg-[var(--bg-shell)] border border-[var(--accent)] text-[11px] font-mono-code text-[var(--text-primary)] focus:outline-none"
+              />
+            </form>
+          ) : (
+            <div className="flex-1 min-w-0 h-6.5 px-2 rounded-[5px] bg-[var(--bg-shell)] border border-[var(--border-subtle)] flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => {
+                  if (currentMount) navigate(currentMount, '/');
+                }}
+                className={`shrink-0 transition-colors ${
+                  segments.length === 0
+                    ? 'font-semibold text-[var(--text-primary)]'
+                    : 'font-medium text-[var(--text-secondary)]'
+                }`}
+              >
+                {currentMountObj?.name || 'Mount'}
+              </button>
+              {segments.map((seg, idx) => {
+                const target = '/' + segments.slice(0, idx + 1).join('/');
+                const isLast = idx === segments.length - 1;
+                return (
+                  <div key={target} className="flex items-center gap-1 shrink-0">
+                    <span className="text-[var(--text-muted)] font-mono-code text-[10px]">/</span>
+                    <button
+                      onClick={() => {
+                        if (currentMount) navigate(currentMount, target);
+                      }}
+                      className={`transition-colors ${
+                        isLast
+                          ? 'font-semibold text-[var(--accent)]'
+                          : 'font-medium text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {seg}
+                    </button>
+                  </div>
+                );
+              })}
+              <button
+                onClick={() => {
+                  setPathInput(currentPath);
+                  setEditingPath(true);
+                }}
+                aria-label="Edit path"
+                title="Type path"
+                className="ml-auto pl-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
+              >
+                <Pencil className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Create / Upload Action Sheet (triggered by Bottom Dock + button) */}
+      {mobileCreateOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end md:hidden">
+          <div className="flex-1 bg-black/70 backdrop-blur-[2px]" onClick={() => setMobileCreateOpen(false)} />
+          <div className="rounded-t-xl border-t border-[var(--border-strong)] bg-[var(--bg-sidebar)] px-4 pt-2 pb-6 shadow-2xl space-y-2.5">
+            <div className="flex justify-center">
+              <div className="w-9 h-[3px] rounded-full bg-[var(--border-strong)]" />
+            </div>
+            <div className="pb-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-[var(--text-primary)]">Add to Folder</div>
+                <div className="text-[10px] font-mono-code text-[var(--text-muted)] truncate">
+                  {currentMountObj?.name || 'Mount'}:{currentPath}
+                </div>
+              </div>
+              {!permissions.write && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/12 border border-amber-500/30 text-amber-400 font-mono-code text-[9px] font-semibold shrink-0">
+                  READ ONLY
+                </span>
+              )}
+            </div>
+
+            {permissions.write && (
+              <button
+                onClick={() => {
+                  setMobileCreateOpen(false);
+                  if (activeSection !== 'files') setActiveSection('files');
+                  fileInputRef.current?.click();
+                }}
+                className="w-full h-9 rounded-md bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-fg)] text-[12px] font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Upload Files from Device
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {permissions.write && (
+                <>
+                  <button
+                    onClick={() => {
+                      setMobileCreateOpen(false);
+                      if (activeSection !== 'files') setActiveSection('files');
+                      onNewFolder();
+                    }}
+                    className="h-9 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+                    New Folder
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMobileCreateOpen(false);
+                      if (activeSection !== 'files') setActiveSection('files');
+                      onNewFile();
+                    }}
+                    className="h-9 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <FilePlus className="w-3.5 h-3.5 text-sky-400" />
+                    New Text File
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMobileCreateOpen(false);
+                      if (activeSection !== 'files') setActiveSection('files');
+                      folderInputRef.current?.click();
+                    }}
+                    className="h-9 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <FolderUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    Upload Folder
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  setMobileCreateOpen(false);
+                  onOpenDownloadModal();
+                }}
+                className={`${
+                  permissions.write ? '' : 'col-span-2'
+                } h-9 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[11.5px] font-semibold flex items-center justify-center gap-1.5`}
+              >
+                <DownloadCloud className="w-3.5 h-3.5" />
+                Download URL
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Compact 52px Bottom Dock (All 4 Workspace Sections + Create/Upload Sheet) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 h-[52px] bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-1.5 flex items-center justify-around z-30 pb-[env(safe-area-inset-bottom)]">
         <button
           onClick={() => setActiveSection('files')}
           className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
@@ -519,38 +727,55 @@ export function Toolbar({
           Files
         </button>
         <button
-          onClick={onOpenSearch}
-          className="flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 text-[var(--text-muted)]"
+          onClick={() => setActiveSection('downloads')}
+          className={`relative flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+            activeSection === 'downloads' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+          }`}
         >
-          <Search className="w-3.5 h-3.5" />
-          Search
+          <span className="relative">
+            <DownloadCloud className="w-3.5 h-3.5" />
+            {activeDownloadCount > 0 && (
+              <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--accent)] text-[#09090B] font-mono-code text-[8.5px] font-bold flex items-center justify-center leading-none">
+                {activeDownloadCount}
+              </span>
+            )}
+          </span>
+          Downloads
         </button>
         <button
-          onClick={() => {
-            if (permissions.write) fileInputRef.current?.click();
-          }}
-          disabled={!permissions.write}
-          aria-label="Upload from device"
-          className="w-10 h-7 rounded-md bg-[var(--cta-bg)] text-[var(--cta-fg)] flex items-center justify-center disabled:opacity-40 transition-colors"
+          onClick={() => setMobileCreateOpen(true)}
+          aria-label="Create or upload"
+          title="New folder, upload, or download URL"
+          className="w-10 h-7 rounded-md bg-[var(--cta-bg)] text-[var(--cta-fg)] flex items-center justify-center transition-colors"
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
         </button>
         <button
-          onClick={() => setActiveSection('downloads')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
-            activeSection === 'downloads' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+          onClick={() => setActiveSection('shares')}
+          className={`relative flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+            activeSection === 'shares' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          <DownloadCloud className="w-3.5 h-3.5" />
-          Downloads
+          <span className="relative">
+            <Link2 className="w-3.5 h-3.5" />
+            {shareCount > 0 && (
+              <span className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            )}
+          </span>
+          Shares
         </button>
         <button
           onClick={() => setActiveSection('trash')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+          className={`relative flex flex-col items-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
             activeSection === 'trash' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          <Trash2 className="w-3.5 h-3.5" />
+          <span className="relative">
+            <Trash2 className="w-3.5 h-3.5" />
+            {trashCount > 0 && (
+              <span className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />
+            )}
+          </span>
           Trash
         </button>
       </nav>
